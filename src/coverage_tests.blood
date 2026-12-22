@@ -53,3 +53,24 @@ test "Partial profiles and source boundaries inside instructions are refused" {
     let split = try { let _ = command(mut d,"coverage")?; false } catch { Invalid { why } => why.contains("splits instruction") }
     assert split
 }
+test "Independent plans combine outcomes without leaking device state" {
+    let bytes = coverage_firmware("li a0,0x10010000\nlw a1,0(a0)\nbeqz a1,done\nnop\ndone: ebreak")?
+    let d = debugger(bytes)?
+    let p = Profile { enabled: true }
+    let _ = measure_case(d.cpu,schedule("limit 8\nstop ebreak\ndrive 0,1,1")?,mut p)?
+    let _ = measure_case(d.cpu,schedule("limit 8\nstop ebreak\ncheck 0,1,0")?,mut p)?
+    let c = source_coverage(d.cpu.mem,d.lines,p)?
+    let report = lcov(c)?
+    assert report.contains("TN:\nSF:demo.s\nBRDA:4,8,0,1\nBRDA:4,8,1,1\nBRF:2\nBRH:2")
+    assert report.contains("DA:2,2\nDA:3,2\nDA:4,2\nDA:5,1\nLF:4\nLH:4\nend_of_record\n")
+    assert d.cpu.retired == 0 && pins(d.cpu) == 0
+}
+
+test "LCOV distinguishes unvisited branch sites from zero outcomes" {
+    let d = debugger(coverage_firmware("beq zero,zero,end\nbne zero,a0,end\nend: ebreak")?)?
+    let _ = debug_script(mut d,"profile on\ncontinue")?
+    let report = lcov(source_coverage(d.cpu.mem,d.lines,d.profile)?)?
+    assert report.contains("BRDA:2,0,0,0\nBRDA:2,0,1,1")
+    assert report.contains("BRDA:3,4,0,-\nBRDA:3,4,1,-")
+    assert report.contains("BRF:4\nBRH:1")
+}

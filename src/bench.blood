@@ -57,6 +57,7 @@ pub fn measured_bench(mut cpu: Machine, s: Schedule, mut wave: Wave, mut profile
 }
 
 fn bench_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    if args[0] == "cover" || args[0] == "cover-reset" { coverage_cli(args)?; return }
     let cold = args[0] == "bench-reset"
     let pos = if cold { 2u64 } else { 1u64 }
     let bytes = std.sys.Fs.read(args[pos])?

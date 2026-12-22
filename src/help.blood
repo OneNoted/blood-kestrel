@@ -42,6 +42,8 @@ fn commands() -> Vec<Command> {
         cli("Simulation","run-image","BOARD rv32im|rv32imc IMAGE [LIMIT [RX.bin]]",3,5),
         cli("Simulation","debug","INPUT.elf SCRIPT [RX.bin]",2,3),
         cli("Simulation","debug-reset","BOARD INPUT.elf SCRIPT [RX.bin]",3,4),
+        cli("Bench","cover","INPUT.elf OUT.info [--misses] PLAN ...",3,0),
+        cli("Bench","cover-reset","BOARD INPUT.elf OUT.info [--misses] PLAN ...",4,0),
         cli("Bench","bench","INPUT.elf PLAN [OUTPUT.vcd]",2,3),
         cli("Bench","bench-reset","BOARD INPUT.elf PLAN [OUTPUT.vcd]",3,4)
     ]
