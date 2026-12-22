@@ -5,6 +5,7 @@ expect byte,threshold,0xa5
 until main
 expect stop,target
 expect sp,__stack_top
+stack on
 expect word,count,0
 expect word,sum,0
 expect half,samples,81
@@ -17,6 +18,7 @@ expect word,count,1
 unwatch
 continue
 expect stop,ebreak
+stack check,512
 expect word,sum,449
 expect word,count,4
 expect a0,0

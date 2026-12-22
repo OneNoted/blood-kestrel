@@ -59,3 +59,9 @@ Check a register with `expect a0,204`, `expect csr.mcause,11` or `expect sp,stac
 Stop names include `entry`, `breakpoint`, `target`, `step`, `next`, `finish`, `watch`, `limit`, `fault`, `overflow` and `ebreak`. The latter means firmware executed EBREAK. A configured exception handler can absorb faults and continue.
 
 Profiling starts disabled. Toggle with `profile on` and `profile off`. The command `profile reset` clears counters and preserves the toggle. Use `profile` for ten hottest PCs or give a count from 1 through 100. Ties use lower PC first. The first 65,536 distinct retired addresses receive individual counts. Further sites contribute to totals and increment `untracked` on each retirement. Writes to machine counters do not affect debugger counts.
+
+## Stack budgets
+
+Start measurement after runtime code initializes sp. The board example uses `until main` followed by `stack on`, which reads `__stack_limit` and `__stack_top` from the ELF. For other firmware use `stack on,LOW,TOP` with explicit addresses. Both endpoints are legal pointer values for a downward-growing stack. Restarting measurement clears old results.
+
+`stack` shows peak depth, total reserved bytes and the number of completed writes overlapping the range. `stack off` prints and stops measurement. `stack check,512` fails if the pointer left the region at any time or the observed depth exceeded 512 bytes. This check samples the register after every completed tick, including interrupts. It cannot catch writes through other pointers outside the reserved area or prove a worst case across unexecuted paths.

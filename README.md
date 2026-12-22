@@ -66,3 +66,7 @@ Use explicit RV32C mnemonics such as `c.li a0,5` and `c.jr ra` alongside ordinar
 ## Debugging
 
 After `mise run hello`, run `mise run run -- debug build/hello.elf examples/hello/check.dbg` to follow the C call into assembly and verify its result. See the [walkthrough](docs/releases/v0.8.0.md) and [command reference](docs/debug.md). Run `mise run debug` for trace comparisons against LLVM in four firmware builds.
+
+## Flash and RAM
+
+Run `mise run alerts` for a cold boot of a small C sensor program. Read the [board guide](docs/releases/v0.9.0.md) to link firmware with separate storage and runtime addresses and check startup initialization and stack use. Run `mise run board` for LLD comparisons.
