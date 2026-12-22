@@ -20,3 +20,36 @@ test "Bench profiling combines compressed decisions without counting idle cycles
     assert p.retired == 16 && p.idle == 24 && p.sites.len() == 4
     assert p.sites[2].taken == 4 && p.sites[2].count == 6
 }
+fn coverage_firmware(code: str) -> Vec<u8> fails { Invalid } {
+    let obj = debug_object("demo",".globl start\nstart: $code")?
+    link_selected([obj],0,"start",LinkOptions { debug_lines: true })?
+}
+
+test "Debugger coverage includes untouched instructions and both branch directions" {
+    let bytes = coverage_firmware("li a0,3\nloop: c.addi a0,-1\nc.bnez a0,loop\nbeq a0,zero,end\nnop\nend: ebreak")?
+    let d = debugger(bytes)?
+    assert command(mut d,"coverage")?.contains("lines=0/5 edges=0/4")
+    let log = debug_script(mut d,"profile on\ncontinue\ncoverage misses")?
+    assert log.contains("demo.s lines=4/5 edges=3/4 retired=8")
+    assert log.contains("line 6 not reached") && log.contains("fallthrough missed")
+}
+
+test "Macro expansions share a source row with a peak and a separate instruction total" {
+    let bytes = coverage_firmware("nop\n.macro load\nli a0,0x12345\n.endm\nload\nload\nebreak")?
+    let d = debugger(bytes)?
+    let _ = debug_script(mut d,"profile on\ncontinue")?
+    let result = source_coverage(d.cpu.mem,d.lines,d.profile)?
+    let rows = result.files[0].rows
+    assert rows.len() == 2 && rows[1].number == 4 && rows[1].peak == 1 && rows[1].retired == 4
+}
+
+test "Partial profiles and source boundaries inside instructions are refused" {
+    let d = debugger(coverage_firmware("nop\nebreak")?)?
+    d.profile.untracked = 1
+    let failed = try { let _ = command(mut d,"coverage")?; false } catch { Invalid { why } => why.contains("incomplete") }
+    assert failed
+    d.profile.untracked = 0
+    d.lines.ranges[0].end = 2
+    let split = try { let _ = command(mut d,"coverage")?; false } catch { Invalid { why } => why.contains("splits instruction") }
+    assert split
+}

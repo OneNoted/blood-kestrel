@@ -1,0 +1,155 @@
+namespace kestrel
+
+@derive(Copy)
+struct BranchHits {
+    pc: u64
+    total: u64
+    taken: u64
+}
+
+struct LineHits {
+    number: u64
+    peak: u64 = 0
+    retired: u64 = 0
+    branches: Vec<BranchHits> = []
+}
+
+struct FileHits {
+    path: str
+    rows: Vec<LineHits> = []
+    slots: Map<u64,u64> = Map.new<u64,u64>()
+}
+
+@derive(Copy)
+struct HitCounts {
+    lines: u64 = 0
+    line_hits: u64 = 0
+    edges: u64 = 0
+    edge_hits: u64 = 0
+    retired: u64 = 0
+}
+
+struct Coverage {
+    files: Vec<FileHits> = []
+    names: Map<str,u64> = Map.new<str,u64>()
+}
+
+fn covered_file(mut result: Coverage, path: str) -> u64 {
+    if result.names.lookup(path) is .Some(i) { return i }
+    let i = result.files.len()
+    result.names.insert(path,i)
+    result.files.push(FileHits { path: path.clone() })
+    i
+}
+
+fn covered_row(mut file: FileHits, n: u64) -> u64 {
+    if file.slots.lookup(n) is .Some(i) { return i }
+    let i = file.rows.len()
+    file.slots.insert(n,i)
+    file.rows.push(LineHits { number: n })
+    i
+}
+
+fn account_pc(mut row: LineHits, pc: u64, branch: bool, p: Profile) {
+    let count: u64 = 0
+    let yes: u64 = 0
+    if p.slots.lookup(pc) is .Some(i) {
+        count = p.sites[i].count
+        yes = p.sites[i].taken
+    }
+    row.retired += count
+    if count > row.peak { row.peak = count }
+    if branch { row.branches.push(BranchHits { pc: pc, total: count, taken: yes }) }
+}
+
+fn source_coverage(mem: Memory, map: SourceMap, p: Profile) -> Coverage fails { Invalid } {
+    if p.untracked != 0 { fail Invalid { why: "incomplete profile above 65536 distinct PCs" } }
+    let result = Coverage {}
+    let instructions: u64 = 0
+    for range in map.ranges {
+        let loc = range.first
+        if loc.line == 0 { continue }
+        let pc = loc.address
+        while pc < range.end {
+            instructions += 1
+            if instructions > 262144 { fail Invalid { why: "coverage exceeds 262144 mapped instructions" } }
+            let op = try { fetch_instruction(mem,pc)? }
+                     catch { Fault { cause, value, why } => fail Invalid { why: "coverage at ${hex(pc)}: $why" } }
+            if pc+op.size > range.end { fail Invalid { why: "source boundary splits instruction at ${hex(pc)}" } }
+            if op.word != 0x00100073 && op.word != 0x00000073 {
+                let f = covered_file(mut result,map.paths[loc.file])
+                let i = covered_row(mut result.files[f],loc.line.to_u64())
+                account_pc(mut result.files[f].rows[i],pc,(op.word & 127) == 0x63,p)
+            }
+            pc += op.size
+        }
+    }
+    if result.files.len() == 0 { fail Invalid { why: "no executable source lines to measure" } }
+    for i in 0..result.files.len() {
+        result.files[i].rows.sort_by_key(|row: LineHits| -> u64 { row.number })
+        result.files[i].slots = Map.new<u64,u64>()
+    }
+    result
+}
+
+fn count_file(file: FileHits) -> HitCounts {
+    let counts = HitCounts { lines: file.rows.len() }
+    for row in file.rows {
+        counts.retired += row.retired
+        if row.peak > 0 { counts.line_hits += 1 }
+        for b in row.branches {
+            counts.edges += 2
+            if b.taken > 0 { counts.edge_hits += 1 }
+            if b.taken < b.total { counts.edge_hits += 1 }
+        }
+    }
+    counts
+}
+
+fn totals(c: Coverage) -> HitCounts {
+    let total = HitCounts {}
+    for file in c.files {
+        let counts = count_file(file)
+        total.lines += counts.lines
+        total.line_hits += counts.line_hits
+        total.edges += counts.edges
+        total.edge_hits += counts.edge_hits
+        total.retired += counts.retired
+    }
+    total
+}
+
+fn summary_counts(counts: HitCounts) -> str {
+    "lines=${counts.line_hits}/${counts.lines} edges=${counts.edge_hits}/${counts.edges} retired=${counts.retired}"
+}
+
+fn report_misses(mut out: str, file: FileHits) fails { Invalid } {
+    for row in file.rows {
+        if row.peak == 0 { out.push("\n  line ${row.number} not reached") }
+        for b in row.branches {
+            if b.total == 0 { out.push("\n  line ${row.number} ${hex(b.pc)} both edges missed") }
+            else if b.taken == 0 { out.push("\n  line ${row.number} ${hex(b.pc)} taken missed") }
+            else if b.taken == b.total { out.push("\n  line ${row.number} ${hex(b.pc)} fallthrough missed") }
+        }
+        if out.len() > 4194304 { fail Invalid { why: "coverage report exceeds 4 MiB" } }
+    }
+}
+
+fn coverage_report(c: Coverage, misses: bool) -> str fails { Invalid } {
+    let out = "total ${summary_counts(totals(c))}"
+    for file in c.files {
+        out.push("\n${file.path} ${summary_counts(count_file(file))}")
+        if misses { report_misses(mut out,file)? }
+    }
+    out
+}
+
+fn coverage_command(d: Debugger, line: Line) -> str fails { Invalid } {
+    if d.line_error != "" { fail Invalid { why: d.line_error.clone() } }
+    if line.args.len() > 0 {
+        arity(line,1)?
+        if line.args[0] != "misses" { fail Invalid { why: "expected coverage or coverage misses" } }
+    }
+    let c = source_coverage(d.cpu.mem,d.lines,d.profile)?
+    coverage_report(c,line.args.len() > 0)?
+}
