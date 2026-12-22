@@ -14,6 +14,8 @@ struct Header {
 }
 
 struct Elf {
+    symbols: Vec<Symbol> = []
+    relocations: Vec<Relocation> = []
     kind: u64
     entry: u64
     flags: u64
@@ -77,6 +79,7 @@ fn read_elf(bytes: Vec<u8>) -> Elf fails { Invalid } {
             elf.sections[i].name = name
         }
     }
+    elf_records(mut elf,bytes)?
     elf
 }
 
@@ -87,5 +90,6 @@ pub fn inspect(bytes: Vec<u8>) -> str fails { Invalid } {
         let s = elf.sections[i]
         text.push("\n[$i] ${s.name} address ${hex(s.address)} size ${s.size} align ${s.align} flags ${hex(s.flags)}")
     }
+    describe_records(mut text,elf)
     text
 }

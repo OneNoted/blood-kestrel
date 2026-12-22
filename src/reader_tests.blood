@@ -20,3 +20,28 @@ test "malformed section names, offsets and header values fail" {
         assert rejected
     }
 }
+
+test "inspect shows linked symbol names and signed addends" {
+    let bytes = object(".global task\ntask: call other\n.data\n.word task-12")?
+    let text = inspect(bytes)?
+    assert text.contains("global task section 1")
+    assert text.contains("reloc .text+0 type 19 other addend 0")
+    assert text.contains("reloc .data+0 type 1 task addend -12")
+}
+
+test "invalid symbol table links and out of bounds relocation references fail" {
+    let bytes = object("call other")?
+    let table = read32(bytes,32)?
+    let sym = table+5*40
+    let rela = table+7*40
+    let entry = read32(bytes,rela+16)?
+    for offset in [sym+24,sym+28,sym+36,rela+24,rela+28,entry,entry+4] {
+        let bad = bytes.clone()
+        patch32(mut bad,offset,0xffffffff)?
+        let rejected = try {
+            let _ = inspect(bad)?
+            false
+        } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+}
