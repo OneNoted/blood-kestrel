@@ -62,3 +62,7 @@ Run `mise run pulse` to echo serial input and drive a timer in machine mode. See
 ## Compressed code
 
 Use explicit RV32C mnemonics such as `c.li a0,5` and `c.jr ra` alongside ordinary instructions. The [compact firmware guide](docs/releases/v0.7.0.md) builds a smaller version of the C demo. Run `mise run compressed` to check encodings and compare mixed-width firmware with LLVM.
+
+## Debugging
+
+After `mise run hello`, run `mise run run -- debug build/hello.elf examples/hello/check.dbg` to follow the C call into assembly and verify its result. See the [walkthrough](docs/releases/v0.8.0.md) and [command reference](docs/debug.md). Run `mise run debug` for trace comparisons against LLVM in four firmware builds.

@@ -1,0 +1,61 @@
+# Debug script reference
+
+Use `mise run run -- debug firmware.elf session.dbg [optional-input.bin]`. Commands execute from the ELF entry in source order. Write one command per line with comma-separated arguments. A hash starts a comment outside a quoted string. Script errors print the failing line number and exit with status 2. A firmware stop leaves the machine available for the next command. Use an explicit expectation to fail the script on an unexpected stop.
+
+An address can be decimal, hex, binary, an ELF symbol, `.` for the current PC or a register preceded by a percent sign. Add or subtract one unsigned byte offset, as in `buffer+12`, `%sp-16` or `.+4`. Exported symbols take precedence over locals. Repeated local names require numeric addresses. Breakpoints and watches evaluate the expression once, when installed.
+
+## Inspection
+
+| Command | Result |
+| --- | --- |
+| `where` | PC, nearest containing symbol if available, retired count and timer |
+| `regs` | PC and all 32 integer registers |
+| `regs ra,a0,pc,csr.mepc` | Selected registers or CSRs by name or number |
+| `dis .,5` | Five instructions starting at the PC |
+| `bytes buffer,8` | Eight readable bytes |
+| `words %sp,2` | Two naturally aligned little-endian 32-bit words |
+| `bt` | Current PC and runtime call and trap frames |
+| `trace 32` | Most recent 32 completed ticks including idle and trap entries |
+
+Memory and disassembly counts default to one and accept up to 256 items. Inspection respects segment permissions and excludes MMIO. Trace defaults to 16 ticks and retains up to 256. A fault that stops execution without advancing the machine has no trace entry.
+
+## Execution
+
+| Command | Behavior |
+| --- | --- |
+| `break main` | Stop before executing at main |
+| `clear main` | Remove the breakpoint at main |
+| `clear` | Remove all breakpoints |
+| `continue` | Resume until a stop or the tick limit |
+| `step 3` | Advance at most three ticks |
+| `until done,500` | Run to an address with an explicit tick budget |
+| `next` | Advance one tick, stepping over a call or trap |
+| `finish` | Stop after the innermost observed frame returns |
+| `watch rw,buffer,8` | Stop after a data transfer overlapping any byte in the range |
+| `unwatch` | Remove all watches |
+| `send "ok\n"` | Append three UART input bytes |
+
+Step defaults to one tick. Continue, until, next and finish default to 100,000 ticks. All accept a final tick count from 1 through 1,000,000. One tick may retire an instruction, enter a handler or wait. Breakpoints remain active during stepping. Resuming a breakpoint ignores it once so the instruction can run. A watch stops after the bus operation and before any breakpoint on the following instruction. Modes `r`, `w` and `rw` include MMIO. Reads into x0 still count. Instruction fetches and failed transfers never trigger watches.
+
+A JAL or JALR writing x1 or x5 opens a frame. A JALR writing x0 to the recorded successor closes the call, including equivalent compressed forms. Trap entry opens a separate frame closed by MRET. This follows execution from reset. Nonlocal jumps, hand-written returns and unusual link conventions can confuse the stack. Beyond 256 nested frames, backtraces and step-over become unavailable. Ordinary stepping and breakpoints remain usable.
+
+## Checks and measurements
+
+```text
+profile on
+until main
+expect stop,target
+expect pc,main
+watch w,0x10000000,1
+continue
+expect stop,watch
+expect uart,"S"
+profile off
+profile 8
+```
+
+Check a register with `expect a0,204`, `expect csr.mcause,11` or `expect sp,stack_top`. Compare memory with `expect word,item,204`, `expect half,item,204` or `expect byte,item,204`. Use `expect uart,"A\0\xff"` for the exact serial output since boot. Negative literals represent 32-bit two’s complement values. Scripts collect up to 4 MiB of log output. The CLI writes the log once on success.
+
+Stop names include `entry`, `breakpoint`, `target`, `step`, `next`, `finish`, `watch`, `limit`, `fault`, `overflow` and `ebreak`. The latter means firmware executed EBREAK. A configured exception handler can absorb faults and continue.
+
+Profiling starts disabled. Toggle with `profile on` and `profile off`. The command `profile reset` clears counters and preserves the toggle. Use `profile` for ten hottest PCs or give a count from 1 through 100. Ties use lower PC first. The first 65,536 distinct retired addresses receive individual counts. Further sites contribute to totals and increment `untracked` on each retirement. Writes to machine counters do not affect debugger counts.
