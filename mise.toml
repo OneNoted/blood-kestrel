@@ -66,3 +66,14 @@ transfusion run -- reset examples/board/sparrow.board build/alerts.elf
 
 [tasks.images]
 run = "python tools/images.py"
+
+[tasks.beacon]
+run = """
+mkdir -p build
+transfusion run -- obj examples/beacon/beacon.s build/beacon.o
+transfusion run -- link 0x80000000 _start build/beacon.elf build/beacon.o
+transfusion run -- bench build/beacon.elf examples/beacon/button.bench build/beacon.vcd
+"""
+
+[tasks.waves]
+run = "python tools/waves.py"

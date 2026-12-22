@@ -1,0 +1,14 @@
+period 10
+limit 280
+stop limit
+uart "?+!-.\n"
+
+send 60,"?"
+drive 100,1,1
+check 100,1,1
+check 125,256,256
+send 130,"!"
+drive 180,1,0
+check 180,1,0
+check 205,256,0
+send 220,".\n"
