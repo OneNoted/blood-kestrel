@@ -1,0 +1,31 @@
+namespace kestrel
+
+fn sample_header() -> Vec<u8> fails { Invalid } {
+    let bytes: Vec<u8> = [4,0,0,0,0,0,1,1,1,251,14,13,0,1,1,1,1,0,0,0,1,0,0,1]
+    bytes.push_bytes("src\0\0app.c\0")
+    bytes.push(1)
+    for i in 0..3 { bytes.push(0) }
+    patch32(mut bytes,2,bytes.len()-6)?
+    bytes
+}
+
+test "DWARF integers decode signed and unsigned base-128 values" {
+    let bytes: Vec<u8> = [0xe5,0x8e,0x26,0x9b,0xf1,0x59,0x7f,0x80,0x7f]
+    let c = Cursor { end: bytes.len() }
+    assert uleb(bytes,mut c)? == 624485
+    assert sleb(bytes,mut c)? == -624485
+    assert sleb(bytes,mut c)? == -1 && sleb(bytes,mut c)? == -128
+}
+
+test "DWARF 4 header resolves file paths and bounds local tables" {
+    let bytes = sample_header()?
+    let c = Cursor { end: bytes.len() }
+    let header = line_header(bytes,mut c)?
+    assert header.files[1] == "src/app.c" && header.base == -5 && header.range == 14
+    assert c.pos == c.end
+    for size in 0..bytes.len() {
+        let short = Cursor { end: size }
+        let failed = try { let _ = line_header(bytes,mut short)?; false } catch { Invalid { why } => why != "" }
+        assert failed
+    }
+}

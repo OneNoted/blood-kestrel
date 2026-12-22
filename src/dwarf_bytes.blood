@@ -1,0 +1,48 @@
+namespace kestrel
+
+@derive(Copy)
+struct Cursor {
+    pos: u64 = 0
+    end: u64
+}
+
+fn take(mut c: Cursor, size: u64) -> u64 fails { Invalid } {
+    if c.pos > c.end || size > c.end-c.pos { fail Invalid { why: "truncated DWARF field at ${c.pos}" } }
+    let at = c.pos
+    c.pos += size
+    at
+}
+
+fn dwarf_uint(bytes: Vec<u8>, mut c: Cursor, width: u64) -> u64 fails { Invalid } {
+    let pos = take(mut c,width)?
+    if width == 1 { return bytes[pos].to_u64() }
+    if width == 2 { return read16(bytes,pos)? }
+    if width == 4 { return read32(bytes,pos)? }
+    fail Invalid { why: "unsupported DWARF field width" }
+}
+
+fn dwarf_string(bytes: Vec<u8>, mut c: Cursor) -> str fails { Invalid } {
+    let start = c.pos
+    while c.pos < c.end && bytes[c.pos] != 0 {
+        if c.pos-start >= 4096 || bytes[c.pos] < 32 || bytes[c.pos] == 127 {
+            fail Invalid { why: "invalid DWARF path" }
+        }
+        c.pos += 1
+    }
+    let end = take(mut c,1)?
+    std.text.from_utf8_slice(bytes.view_of()[start..end]) ?? fail Invalid { why: "invalid UTF-8 path" }
+}
+
+fn uleb(bytes: Vec<u8>, mut c: Cursor) -> u64 fails { Invalid } {
+    unsigned_leb(bytes,mut c.pos,c.end)?
+}
+
+fn sleb(bytes: Vec<u8>, mut c: Cursor) -> i64 fails { Invalid } {
+    let value: u64 = 0
+    for i in 0..5 {
+        let v = dwarf_uint(bytes,mut c,1)?
+        value = value | ((v & 127) << (7*i))
+        if v < 128 { return bounded(sign(value,7*(i+1)),-2147483648,2147483647)? }
+    }
+    fail Invalid { why: "oversized SLEB128" }
+}

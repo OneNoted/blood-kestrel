@@ -1,15 +1,15 @@
 namespace kestrel
 
-fn attribute_number(bytes: Vec<u8>, mut pos: u64, limit: u64) -> u64 fails { Invalid } {
+fn unsigned_leb(bytes: Vec<u8>, mut pos: u64, limit: u64) -> u64 fails { Invalid } {
     let n: u64 = 0
     for shift in 0..5 {
-        if pos >= limit { fail Invalid { why: "truncated ULEB128 attribute" } }
+        if pos >= limit { fail Invalid { why: "truncated ULEB128" } }
         let b = bytes[pos].to_u64()
         pos += 1
         n = n | ((b & 127) << (7*shift))
         if b < 128 && n <= 4294967295 { return n }
     }
-    fail Invalid { why: "oversized ULEB128 attribute" }
+    fail Invalid { why: "oversized ULEB128" }
 }
 
 fn attribute_string(bytes: Vec<u8>, mut pos: u64, limit: u64) -> str fails { Invalid } {
@@ -34,8 +34,8 @@ fn merge_arch(mut isa: Extensions, name: str) fails { Invalid } {
 fn read_file_attributes(mut isa: Extensions, bytes: Vec<u8>, start: u64, end: u64) fails { Invalid } {
     let pos = start
     while pos < end {
-        let tag = attribute_number(bytes,mut pos,end)?
-        if tag%2 == 0 { let _ = attribute_number(bytes,mut pos,end)? }
+        let tag = unsigned_leb(bytes,mut pos,end)?
+        if tag%2 == 0 { let _ = unsigned_leb(bytes,mut pos,end)? }
         else {
             let text = attribute_string(bytes,mut pos,end)?
             if tag == 5 { merge_arch(mut isa,text)? }
@@ -57,7 +57,7 @@ fn read_attributes(mut isa: Extensions, bytes: Vec<u8>, h: Header) fails { Inval
         if vendor != "riscv" { pos = end; continue }
         while pos < end {
             let start = pos
-            let kind = attribute_number(bytes,mut pos,end)?
+            let kind = unsigned_leb(bytes,mut pos,end)?
             if end-pos < 4 { fail Invalid { why: "truncated attribute group" } }
             let next = start+read32(bytes,pos)?
             pos += 4
