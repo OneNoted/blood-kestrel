@@ -19,6 +19,11 @@ fn bench_tick(mut cpu: Machine, tick: u64) -> bool fails { Invalid } {
 }
 
 pub fn bench(mut cpu: Machine, s: Schedule) -> str fails { Invalid } {
+    let wave = Wave {}
+    run_bench(mut cpu,s,mut wave)?
+}
+
+pub fn run_bench(mut cpu: Machine, s: Schedule, mut wave: Wave) -> str fails { Invalid } {
     let cursor: u64 = 0
     let tick: u64 = 0
     let stop = "limit"
@@ -29,6 +34,7 @@ pub fn bench(mut cpu: Machine, s: Schedule) -> str fails { Invalid } {
             catch { Invalid { why } => fail Invalid { why: "bench line ${e.line} tick $tick: $why" } }
             cursor += 1
         }
+        if wave.enabled { wave_sample(mut wave,cpu,tick,s.period)? }
         if tick == s.limit { break }
         if !bench_tick(mut cpu,tick)? { stop = "ebreak"; break }
         tick += 1
@@ -42,11 +48,13 @@ pub fn bench(mut cpu: Machine, s: Schedule) -> str fails { Invalid } {
 fn bench_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
     let cold = args[0] == "bench-reset"
     let pos = if cold { 2u64 } else { 1u64 }
-    if args.len() != pos+2 { fail Invalid { why: USAGE } }
+    if args.len() != pos+2 && args.len() != pos+3 { fail Invalid { why: USAGE } }
     let bytes = std.sys.Fs.read(args[pos])?
     let cpu = if cold { reset(bytes,board(std.sys.Fs.read_text(args[1])?)?)? } else { boot(bytes)? }
     let s = schedule(std.sys.Fs.read_text(args[pos+1])?)?
-    let summary = bench(mut cpu,s)?
+    let wave = Wave { enabled: args.len() == pos+3 }
+    let summary = run_bench(mut cpu,s,mut wave)?
+    if wave.enabled { std.sys.Fs.write(args[pos+2],wave.text.view_of())? }
     std.sys.Stdio.write_out(cpu.serial.view_of())?
     std.sys.Stdio.eprintln(summary)
 }

@@ -22,3 +22,23 @@ test "bench rejects unsorted events, invalid masks, missed samples and early exi
         assert bad
     }
 }
+test "VCD captures all initial signals and suppresses duplicate sleeping ticks" {
+    let cpu = boot(firmware("wfi\nebreak")?)?
+    let s = schedule("period 25\nlimit 12\nstop limit\ndrive 3,1,1\ndrive 7,1,0")?
+    let wave = Wave { enabled: true }
+    let _ = run_bench(mut cpu,s,mut wave)?
+    assert wave.text.contains("\$var wire 32 A pins \$end")
+    assert wave.text.contains("#0\n\$dumpvars")
+    assert wave.text.contains("#25\n1G")
+    assert wave.text.contains("#75\nb00000000000000000000000000000001 A")
+    assert !wave.text.contains("#100\n")
+    assert wave.text.contains("#175\nb00000000000000000000000000000000 A")
+}
+
+test "VCD retains repeated UART writes as a changing byte count" {
+    let cpu = boot(firmware("li a0,0x10000000\nli a1,65\nsb a1,0(a0)\nsb a1,0(a0)\nebreak")?)?
+    let wave = Wave { enabled: true }
+    let _ = run_bench(mut cpu,schedule("limit 6\nstop ebreak")?,mut wave)?
+    assert wave.text.contains("b01000001 I")
+    assert wave.text.contains("b00000000000000000000000000000010 J")
+}

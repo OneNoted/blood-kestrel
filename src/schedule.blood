@@ -10,6 +10,7 @@ struct Stimulus {
 }
 
 pub struct Schedule {
+    period: u64 = 0
     events: Vec<Stimulus> = []
     limit: u64 = 0
     stop: str = ""
@@ -19,6 +20,12 @@ pub struct Schedule {
 
 fn schedule_line(mut s: Schedule, line: Line, n: u64) fails { Invalid } {
     let name = line.name
+    if name == "period" && s.period == 0 {
+        arity(line,1)?
+        s.period = unsigned(line.args[0])?
+        if s.period == 0 { fail Invalid { why: "expected a positive tick period in ns" } }
+        return
+    }
     if name == "limit" && s.limit == 0 {
         arity(line,1)?
         s.limit = unsigned(line.args[0])?
@@ -65,6 +72,7 @@ pub fn schedule(source: str) -> Schedule fails { Invalid } {
         try { schedule_line(mut s,parse_line(text)?,n)? }
         catch { Invalid { why } => fail Invalid { why: "bench line $n: $why" } }
     }
+    if s.period == 0 { s.period = 1 }
     if s.limit == 0 || s.stop == "" { fail Invalid { why: "bench requires limit and stop" } }
     for event in s.events {
         if event.tick > s.limit { fail Invalid { why: "bench line ${event.line}: event exceeds limit" } }
