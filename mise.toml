@@ -83,3 +83,6 @@ run = "python tools/expressions.py"
 
 [tasks.archives]
 run = "python tools/archives.py"
+
+[tasks.collect]
+run = "python tools/collect.py"
