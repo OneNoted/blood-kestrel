@@ -98,3 +98,5 @@ Run `mise run run -- expand examples/banner.s` to inspect macro output. The [mac
 ## C source debugging
 
 Follow the [Clang walkthrough](docs/releases/v0.16.0.md) to list source locations with `lines` and step through C code. Run `mise run lines` for LLVM line-table comparisons.
+
+Use `obj INPUT.s OUTPUT.o --debug-lines` and pass `--debug-lines` before inputs on `link` or `flash` for [mixed assembly and C debugging](docs/releases/v0.17.0.md). Run `mise run link-lines` to compare with LLD.
