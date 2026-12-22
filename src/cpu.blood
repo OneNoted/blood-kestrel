@@ -1,6 +1,7 @@
 namespace kestrel
 
 pub struct Machine {
+    reservation: u64 = NO_RESERVATION
     last_taken: bool = false
     pwm: Pwm = Pwm {}
     gpio: Gpio = Gpio {}

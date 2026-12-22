@@ -15,12 +15,42 @@ fn atomic_result(word: u64, old: u64, value: u64) -> u64 fails { Fault } {
 
 fn atomic_register(mut cpu: Machine, word: u64, address: u64, value: u64) -> u64 fails { Fault } {
     let op = word >> 27
-    if (word & 0x707f) != 0x202f || atomic_name(op) == "" || op == 2 || op == 3 { fail illegal(word) }
+    if (word & 0x707f) != 0x202f || atomic_name(op) == "" { fail illegal(word) }
+    if op == 2 {
+        if ((word >> 20) & 31) != 0 { fail illegal(word) }
+        return reserve_word(mut cpu,address)?
+    }
+    if op == 3 { return conditional_word(mut cpu,address,value)? }
     let _ = locate(cpu.mem,address,4,2)?
     let old = try { read_data(cpu.mem,address,4)? }
               catch { Fault { cause, value, why } => fail Fault { cause: 7, value: address, why: why } }
     let updated = atomic_result(word,old,value)?
     write_data(mut cpu.mem,address,4,updated)?
+    invalidate_reservation(mut cpu,address,4)
     cpu.access = Transfer { pc: cpu.pc, address: address, size: 4, value: updated, write: true }
     old
+}
+const NO_RESERVATION: u64 = 4294967296
+
+fn invalidate_reservation(mut cpu: Machine, address: u64, size: u64) {
+    if address < cpu.reservation+4 && address+size > cpu.reservation {
+        cpu.reservation = NO_RESERVATION
+    }
+}
+
+fn reserve_word(mut cpu: Machine, address: u64) -> u64 fails { Fault } {
+    let value = read_data(cpu.mem,address,4)?
+    cpu.reservation = address
+    cpu.access = Transfer { pc: cpu.pc, address: address, size: 4, value: value }
+    value
+}
+
+fn conditional_word(mut cpu: Machine, address: u64, value: u64) -> u64 fails { Fault } {
+    let _ = locate(cpu.mem,address,4,2)?
+    let success = address == cpu.reservation
+    cpu.reservation = NO_RESERVATION
+    if !success { return 1 }
+    write_data(mut cpu.mem,address,4,value)?
+    cpu.access = Transfer { pc: cpu.pc, address: address, size: 4, value: value, write: true }
+    0
 }

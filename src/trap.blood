@@ -1,6 +1,7 @@
 namespace kestrel
 
 fn trap_entry(mut cpu: Machine, cause: u64, value: u64, interrupt: bool) {
+    cpu.reservation = NO_RESERVATION
     cpu.control.epc = cpu.pc
     cpu.control.cause = if interrupt { cause | 0x80000000 } else { cause }
     cpu.control.value = value

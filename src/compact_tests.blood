@@ -35,7 +35,7 @@ test "halfword fetch supports mixed widths and compressed return address" {
     let stop = run_until(mut cpu,10)
     assert stop.cause == 3 && cpu.regs[1] == 0x80000002
     assert cpu.regs[10] == 3 && cpu.retired == 3
-    assert csr_read(cpu.control,0x301,0)? == 0x40001104
+    assert csr_read(cpu.control,0x301,0)? == 0x40001105
 }
 
 test "reserved compressed words trap with the original halfword" {

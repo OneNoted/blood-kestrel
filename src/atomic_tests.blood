@@ -64,3 +64,49 @@ test "AMOs check the store address before mutating state and reject peripherals"
         assert cpu.retired == 0 && cpu.regs[10] == 12 && cpu.serial.len() == 0
     }
 }
+fn reservation_program(middle: str) -> Machine fails { Invalid } {
+    let source = "la a0,item\nlr.w.aq a1,(a0)\nli a2,8\n$middle\nsc.w.rl t0,a2,(a0)\nsc.w t1,a1,(a0)\nebreak\n.data\nitem: .word 7,9"
+    let cpu = boot(firmware(source)?)?
+    let stop = run_until(mut cpu,32)
+    assert stop.cause == 3 && cpu.regs[11] == 7 && cpu.regs[6] == 1
+    cpu
+}
+
+test "Every SC consumes the reservation, even when its address differs" {
+    let cpu = reservation_program("addi t2,a0,4\nsc.w t3,zero,(t2)")?
+    assert cpu.regs[5] == 1 && cpu.regs[28] == 1
+    assert read_data(cpu.mem,cpu.regs[10],4)? == 7 && read_data(cpu.mem,cpu.regs[10]+4,4)? == 9
+    let ok = reservation_program("sw zero,4(a0)")?
+    assert ok.regs[5] == 0 && read_data(ok.mem,ok.regs[10],4)? == 8
+}
+
+test "Overlapping byte, halfword, word and atomic stores invalidate a reserved word" {
+    for s in ["sb zero,3(a0)","sh zero,2(a0)","sw a1,0(a0)","amoadd.w zero,zero,(a0)"] {
+        let cpu = reservation_program(s)?
+        assert cpu.regs[5] == 1 && read_data(cpu.mem,cpu.regs[10],4)? == 7
+    }
+}
+
+test "Reservation loss on trap entry forces interruptible loops to retry" {
+    let cpu = boot(firmware("la a0,item\nlr.w a1,(a0)\nsc.w t0,zero,(a0)\nebreak\n.data\nitem: .word 7")?)?
+    for i in 0..3 { cycle(mut cpu)? }
+    assert cpu.reservation == cpu.regs[10]
+    trap_entry(mut cpu,11,0,true)
+    cpu.pc = machine_return(mut cpu.control)
+    cycle(mut cpu)?
+    assert cpu.regs[5] == 1 && cpu.access.size == 0
+    assert read_data(cpu.mem,cpu.regs[10],4)? == 7
+}
+
+test "LR and failed SC still check natural alignment and permissions" {
+    for source in ["lr.w a0,(a1)","sc.w a0,a2,(a1)"] {
+        let cpu = boot(firmware(source)?)?
+        cpu.regs[11] = 3
+        let fault = run_until(mut cpu,1)
+        assert fault.cause == (if source.starts_with("lr") { 4u64 } else { 6u64 })
+        cpu.regs[11] = 0x10000000
+        let denied = run_until(mut cpu,1)
+        assert denied.cause == (if source.starts_with("lr") { 5u64 } else { 7u64 })
+        assert cpu.retired == 0 && cpu.access.size == 0
+    }
+}

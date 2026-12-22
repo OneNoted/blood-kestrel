@@ -5,7 +5,7 @@ test "debugger reads exact ELF labels and steps across instruction widths withou
     let text = debug_script(mut d,"where\nregs pc,ra,csr.misa\ndis .,3\nbytes item+1\nwords item")?
     assert text.contains("0x80000002 <middle>  addi x11, x12, 44")
     assert text.contains("0x80000006  c.ebreak")
-    assert text.contains("csr.misa=0x40001104")
+    assert text.contains("csr.misa=0x40001105")
     assert text.contains("0x80000009  0x000000ca")
     assert text.contains("<item>  0x0000cafe")
     assert d.cpu.retired == 0

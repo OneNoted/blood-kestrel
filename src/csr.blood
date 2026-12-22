@@ -34,7 +34,7 @@ fn high_half(old: u64, value: u64) -> u64 {
 
 fn csr_read(c: Control, address: u64, word: u64) -> u64 fails { Fault } {
     if address == 0x300 { return c.status }
-    if address == 0x301 { return 0x40001100 | (flag(c.compact) << 2) }
+    if address == 0x301 { return 0x40001101 | (flag(c.compact) << 2) }
     if address == 0x304 { return c.enable }
     if address == 0x305 { return c.vector }
     if address == 0x340 { return c.scratch }

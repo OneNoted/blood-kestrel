@@ -32,6 +32,7 @@ fn store_register(mut cpu: Machine, word: u64, code: u64, a: u64, b: u64) fails 
     let target = wrap32(a.to_i64()+store_offset(word))
     let size = 1u64 << code
     bus_store(mut cpu,target,size,b)?
+    invalidate_reservation(mut cpu,target,size)
     let mask = (1u64 << (8*size))-1
     cpu.access = Transfer { pc: cpu.pc, address: target, size: size, value: b & mask, write: true }
 }
