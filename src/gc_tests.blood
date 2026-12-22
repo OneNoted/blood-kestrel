@@ -1,0 +1,33 @@
+namespace kestrel
+
+test "section collection follows cross-unit calls, local data and cycles while skipping dead references" {
+    let start = input_object("start",".global start\nstart: call f\nebreak\n.section .text.dead\ncall missing")?
+    let lib = input_object("lib",".section .text.f\n.globl f\nf: la a0,ptr\nlw a0,0(a0)\nret\n.section .data.ptr\nptr: .word f\n.section .bss.dead\n.zero 32")?
+    let image = link_selected([start,lib],0x1000,"start",LinkOptions { collect: true })?
+    let cpu = boot(image)?
+    assert run_until(mut cpu,32).cause == 3 && cpu.regs[10] == 0x100c
+    assert cpu.mem.regions.len() == 2
+}
+
+test "GNU retain and explicit roots keep callbacks including archive providers" {
+    let a = input_object("start",".global start\nstart: ret\n.section .rodata.vectors,\"aR\"\n.word handler\n.section .text.irq\nhandler: mret")?
+    let b = input_object("hooks",".global hook\nhook: nop\n.section .text.dead\n.global dead\ndead: ret")?
+    let lib = Input { path: "lib.a", bytes: archive([b])? }
+    let options = LinkOptions { collect: true, keep: ["hook"] }
+    let image = link_selected([a,lib],0x1000,"start",options)?
+    let text = inspect(image)?
+    assert text.contains("hook") && text.contains("handler") && !text.contains("dead")
+    let mem = load(image)?
+    assert read_data(mem,0x100c,4)? == 0x1004
+}
+
+test "collection preserves live errors and rejects unknown roots" {
+    let a = input_object("a",".global start\nstart: call missing")?
+    for name in ["start","typo"] {
+        let bad = try {
+            let _ = link_selected([a],0,"start",LinkOptions { collect: true, keep: [name] })?
+            false
+        } catch { Invalid { why } => why.contains("missing") }
+        assert bad
+    }
+}

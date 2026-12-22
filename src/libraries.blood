@@ -42,9 +42,10 @@ fn catalog_library(mut libs: Libraries, input: Input, index: u64) fails { Invali
     }
 }
 
-fn select_libraries(mut plan: Plan, inputs: Vec<Input>, entry: str) fails { Invalid } {
+fn select_libraries(mut plan: Plan, inputs: Vec<Input>, entry: str, keep: Vec<str>) fails { Invalid } {
     let libs = Libraries {}
     if entry != "" { libs.pending.push(Request { origin: "entry", symbol: entry.clone() }) }
+    for root in keep { libs.pending.push(Request { origin: "keep", symbol: root.clone() }) }
     for i in 0..inputs.len() {
         let input = inputs[i]
         try {

@@ -30,7 +30,7 @@ fn trace_sections(plan: Plan) -> str fails { Invalid } {
 }
 
 pub fn link_trace(inputs: Vec<Input>, base: u64, entry: str) -> str fails { Invalid } {
-    let plan = link_plan(inputs,base,entry)?
+    let plan = link_plan(inputs,base,entry,LinkOptions {})?
     let start = entry_point(plan,entry)?
     let image = link_bytes(plan,inputs,base)?
     let text = "entry ${hex(start)} $entry, ${image.len()} load bytes\n"

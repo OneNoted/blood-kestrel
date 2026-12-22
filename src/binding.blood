@@ -19,6 +19,7 @@ fn bind_globals(mut plan: Plan) fails { Invalid } {
     for unit in plan.units {
         for sym in unit.elf.symbols {
             if sym.binding == 0 || sym.section == 0 { continue }
+            if sym.section < unit.elf.sections.len() && (unit.elf.sections[sym.section].flags & 2) == 0 { continue }
             if sym.binding > 2 || sym.name == "" { fail Invalid { why: "${unit.path}: invalid external binding" } }
             let value = located(unit,sym)?
             let prev = find_symbol(plan.definitions,sym.name)

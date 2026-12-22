@@ -22,6 +22,7 @@ struct Block {
 }
 
 struct Plan {
+    removed: Vec<str> = []
     reasons: Vec<str> = []
     compact: bool = false
     units: Vec<Unit> = []
@@ -82,20 +83,21 @@ fn place_block(mut plan: Plan, index: u64, cursor: u64) -> u64 fails { Invalid }
     pos
 }
 
-fn collect_inputs(inputs: Vec<Input>, entry: str) -> Plan fails { Invalid } {
+fn collect_inputs(inputs: Vec<Input>, entry: str, options: LinkOptions) -> Plan fails { Invalid } {
     if inputs.len() == 0 { fail Invalid { why: "no input objects" } }
     let plan = Plan {}
     plan.blocks.push(Block { name: ".text", flags: 6 })
     plan.blocks.push(Block { name: ".rodata", flags: 2 })
     plan.blocks.push(Block { name: ".data", flags: 3 })
     plan.blocks.push(Block { name: ".bss", flags: 3 })
-    select_libraries(mut plan,inputs,entry)?
+    select_libraries(mut plan,inputs,entry,options.keep)?
+    if options.collect { discard_unreachable(mut plan,entry,options.keep)? }
     plan
 }
 
-fn link_plan(inputs: Vec<Input>, base: u64, entry: str) -> Plan fails { Invalid } {
+fn link_plan(inputs: Vec<Input>, base: u64, entry: str, options: LinkOptions) -> Plan fails { Invalid } {
     if base > 4294967295 || base%4 != 0 { fail Invalid { why: "expected a word-aligned RV32 base address" } }
-    let plan = collect_inputs(inputs,entry)?
+    let plan = collect_inputs(inputs,entry,options)?
     let pos = base
     for i in 0..4 {
         pos = place_block(mut plan,i,pos)?
@@ -106,7 +108,7 @@ fn link_plan(inputs: Vec<Input>, base: u64, entry: str) -> Plan fails { Invalid 
 }
 
 pub fn link_map(inputs: Vec<Input>, base: u64) -> str fails { Invalid } {
-    let plan = link_plan(inputs,base,"")?
+    let plan = link_plan(inputs,base,"",LinkOptions {})?
     let text = extraction_reasons(plan)
     for block in plan.blocks {
         text.push("${hex(block.address)} ${block.name} size ${block.size} align ${block.align}\n")

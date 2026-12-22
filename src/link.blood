@@ -72,6 +72,6 @@ fn link_bytes(plan: Plan, inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Inva
 }
 
 pub fn link_binary(inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Invalid } {
-    let plan = link_plan(inputs,base,"")?
+    let plan = link_plan(inputs,base,"",LinkOptions {})?
     link_bytes(plan,inputs,base)?
 }
