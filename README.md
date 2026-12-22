@@ -94,3 +94,7 @@ Use `--gc-sections` before linker input paths to discard unreachable functions a
 ## Macros
 
 Run `mise run run -- expand examples/banner.s` to inspect macro output. The [macro guide](docs/releases/v0.15.0.md) covers parameters, iteration and conditional assembly. Run `mise run macros` for Clang interchange checks.
+
+## C source debugging
+
+Follow the [Clang walkthrough](docs/releases/v0.16.0.md) to list source locations with `lines` and step through C code. Run `mise run lines` for LLVM line-table comparisons.

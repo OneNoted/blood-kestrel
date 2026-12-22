@@ -65,3 +65,7 @@ Profiling starts disabled. Toggle with `profile on` and `profile off`. The comma
 Start measurement after runtime code initializes sp. The board example uses `until main` followed by `stack on`, which reads `__stack_limit` and `__stack_top` from the ELF. For other firmware use `stack on,LOW,TOP` with explicit addresses. Both endpoints are legal pointer values for a downward-growing stack. Restarting measurement clears old results.
 
 `stack` shows peak depth, total reserved bytes and the number of completed writes overlapping the range. `stack off` prints and stops measurement. `stack check,512` fails if the pointer left the region at any time or the observed depth exceeded 512 bytes. This check samples the register after every completed tick, including interrupts. It cannot catch writes through other pointers outside the reserved area or prove a worst case across unexecuted paths.
+
+## Source lines
+
+Use `source [ADDRESS]` for a file, line and column or `??` for unmapped code. The default address is the current PC. Use `break-line PATH,LINE` to set a regular breakpoint at the first statement for that line. A path suffix such as `main.c` works if unambiguous. Clear it by address. Use `step-line [TICKS]` to enter the next mapped file or line, skipping column changes. It defaults to 100,000 ticks and honors other stops. Verify a successful step with `expect stop,step-line`. Invalid or missing metadata disables these commands while leaving instruction debugging available. See the [walkthrough](releases/v0.16.0.md) for a working Clang build.
