@@ -58,3 +58,7 @@ The [static linker guide](docs/releases/v0.4.0.md) builds the same example with 
 ## Machine interrupts
 
 Run `mise run pulse` to echo serial input and drive a timer in machine mode. See the [interrupt guide](docs/releases/v0.6.0.md) for addresses and trap behavior. `mise run interrupts` checks UART, software and timer events in both Clang and Kestrel builds.
+
+## Compressed code
+
+Use explicit RV32C mnemonics such as `c.li a0,5` and `c.jr ra` alongside ordinary instructions. The [compact firmware guide](docs/releases/v0.7.0.md) builds a smaller version of the C demo. Run `mise run compressed` to check encodings and compare mixed-width firmware with LLVM.
