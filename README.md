@@ -108,3 +108,7 @@ Use `obj INPUT.s OUTPUT.o --debug-lines` and pass `--debug-lines` before inputs 
 Run `mise run tickets` to compile the [four-hart C example](examples/tickets/worker.c). Try `mise run run -- cluster build/tickets/firmware.elf 4 10000 4 311` to vary the schedule. The [atomic operations guide](docs/releases/v0.19.0.md) covers RV32A, Zabha and Zacas, including the limits of the simulator’s memory model. Run `mise run atomics` for LLVM comparisons.
 
 `cluster INPUT.elf HARTS [LIMIT [QUANTUM [SEED]]]` accepts 1 through 8 harts. They share executable memory, RAM, UART, pins, PWM and time. Registers, software interrupts, timer comparators and cycle counters are private. Firmware must allocate its own per-hart stacks. EBREAK halts only the issuing hart. Exit status 0 means every hart halted, independent of the reported a0 values. Exceeding the global tick limit returns 3. Other simulation errors return 2 and identify the failing hart. The maximum limit is 1,000,000 ticks. The maximum quantum is 10,000 ticks. A zero seed selects fixed round-robin scheduling.
+
+## Linker alignment
+
+The linker resolves R_RISCV_ALIGN in executable sections. It checks NOP padding, trims excess bytes and adjusts symbol sizes, relocation sites and source addresses. The section must be aligned at least as strictly as its internal pads. Other relaxation hints leave instruction sequences intact. Use `-mno-relax` when you control the input toolchain. Run `mise run alignment` to compare both RV32IM and RV32IMC objects with LLD under `--no-relax`.

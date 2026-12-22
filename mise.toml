@@ -113,3 +113,6 @@ clang --target=riscv32 -march=rv32imac -mabi=ilp32 -mno-relax -Os -ffreestanding
 transfusion run -- link 0x80000000 _start build/tickets/firmware.elf build/tickets/start.o build/tickets/worker.o
 transfusion run -- cluster build/tickets/firmware.elf 4 10000
 """
+
+[tasks.alignment]
+run = "python tools/alignment.py"
