@@ -1,13 +1,13 @@
 namespace kestrel
 
-fn atomic_result(word: u64, old: u64, value: u64) -> u64 fails { Fault } {
+fn atomic_result(word: u64, old: u64, value: u64, width: u64) -> u64 fails { Fault } {
     let op = word >> 27
-    if op == 0 { return (old+value) & 0xffffffff }
+    if op == 0 { return old+value }
     if op == 1 { return value }
     if op == 4 { return old ^ value }
     if op == 8 { return old | value }
     if op == 12 { return old & value }
-    let less = if op == 16 || op == 20 { sign(old,32) < sign(value,32) } else { old < value }
+    let less = if op == 16 || op == 20 { sign(old,width) < sign(value,width) } else { old < value }
     if op == 16 || op == 24 { return if less { old } else { value } }
     if op == 20 || op == 28 { return if less { value } else { old } }
     fail illegal(word)
@@ -15,20 +15,24 @@ fn atomic_result(word: u64, old: u64, value: u64) -> u64 fails { Fault } {
 
 fn atomic_register(mut cpu: Machine, word: u64, address: u64, value: u64) -> u64 fails { Fault } {
     let op = word >> 27
-    if (word & 0x707f) != 0x202f || atomic_name(op) == "" { fail illegal(word) }
+    let code = (word >> 12) & 7
+    if atomic_name(op,code) == "" { fail illegal(word) }
     if op == 2 {
         if ((word >> 20) & 31) != 0 { fail illegal(word) }
         return reserve_word(mut cpu,address)?
     }
     if op == 3 { return conditional_word(mut cpu,address,value)? }
-    let _ = locate(cpu.mem,address,4,2)?
-    let old = try { read_data(cpu.mem,address,4)? }
+    let size = 1u64 << code
+    let width = 8*size
+    let mask = (1u64 << width)-1
+    let _ = locate(cpu.mem,address,size,2)?
+    let old = try { read_data(cpu.mem,address,size)? }
               catch { Fault { cause, value, why } => fail Fault { cause: 7, value: address, why: why } }
-    let updated = atomic_result(word,old,value)?
-    write_data(mut cpu.mem,address,4,updated)?
-    invalidate_reservation(mut cpu,address,4)
-    cpu.access = Transfer { pc: cpu.pc, address: address, size: 4, value: updated, write: true, atomic: true, old: old }
-    old
+    let updated = atomic_result(word,old,value & mask,width)? & mask
+    write_data(mut cpu.mem,address,size,updated)?
+    invalidate_reservation(mut cpu,address,size)
+    cpu.access = Transfer { pc: cpu.pc, address: address, size: size, value: updated, write: true, atomic: true, old: old }
+    wrap32(sign(old,width))
 }
 const NO_RESERVATION: u64 = 4294967296
 

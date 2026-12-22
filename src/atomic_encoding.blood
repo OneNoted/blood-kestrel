@@ -1,18 +1,26 @@
 namespace kestrel
 
-fn atomic_name(op: u64) -> str {
-    if op == 0 { return "amoadd.w" }
-    if op == 1 { return "amoswap.w" }
-    if op == 2 { return "lr.w" }
-    if op == 3 { return "sc.w" }
-    if op == 4 { return "amoxor.w" }
-    if op == 8 { return "amoor.w" }
-    if op == 12 { return "amoand.w" }
-    if op == 16 { return "amomin.w" }
-    if op == 20 { return "amomax.w" }
-    if op == 24 { return "amominu.w" }
-    if op == 28 { return "amomaxu.w" }
+fn atomic_stem(op: u64) -> str {
+    if op == 0 { return "amoadd" }
+    if op == 1 { return "amoswap" }
+    if op == 2 { return "lr" }
+    if op == 3 { return "sc" }
+    if op == 4 { return "amoxor" }
+    if op == 8 { return "amoor" }
+    if op == 12 { return "amoand" }
+    if op == 16 { return "amomin" }
+    if op == 20 { return "amomax" }
+    if op == 24 { return "amominu" }
+    if op == 28 { return "amomaxu" }
     ""
+}
+
+fn atomic_name(op: u64, width: u64) -> str {
+    if width > 2 || ((op == 2 || op == 3) && width != 2) { return "" }
+    let stem = atomic_stem(op)
+    if stem == "" { return "" }
+    let sizes = [".b",".h",".w"]
+    "$stem${sizes[width]}"
 }
 
 fn atomic_word(line: Line) -> u64 fails { Invalid } {
@@ -21,24 +29,27 @@ fn atomic_word(line: Line) -> u64 fails { Invalid } {
     if name.ends_with(".aqrl") { order = 3; name = name[0..name.len()-5] }
     else if name.ends_with(".aq") { order = 2; name = name[0..name.len()-3] }
     else if name.ends_with(".rl") { order = 1; name = name[0..name.len()-3] }
+    let width: u64 = 2
+    if name.ends_with(".b") { width = 0 }
+    if name.ends_with(".h") { width = 1 }
     for op in 0..32 {
-        if atomic_name(op) != name { continue }
+        if atomic_name(op,width) != name { continue }
         let count = if op == 2 { 2u64 } else { 3u64 }
         arity(line,count)?
         let address = memory_address(line.args[count-1])?
         if address.offset != 0 { fail Invalid { why: "atomic address must have zero offset" } }
         let rd = reg(line.args[0])?
         let rs2 = if op == 2 { 0u64 } else { reg(line.args[1])? }
-        return 0x202f | (rd << 7) | (address.base << 15) | (rs2 << 20) | (order << 25) | (op << 27)
+        return 0x2f | (width << 12) | (rd << 7) | (address.base << 15) | (rs2 << 20) | (order << 25) | (op << 27)
     }
     fail Invalid { why: "unknown RV32 atomic instruction '${line.name}'" }
 }
 
 fn atomic_text(word: u64) -> str fails { Invalid } {
     let op = word >> 27
-    let name = atomic_name(op)
+    let name = atomic_name(op,(word >> 12) & 7)
     let rs2 = (word >> 20) & 31
-    if (word & 0x707f) != 0x202f || name == "" || (op == 2 && rs2 != 0) {
+    if (word & 127) != 0x2f || name == "" || (op == 2 && rs2 != 0) {
         fail Invalid { why: "invalid RV32 atomic instruction ${hex(word)}" }
     }
     let suffix = ["",".rl",".aq",".aqrl"]
