@@ -1,0 +1,13 @@
+namespace kestrel
+
+test "mixed-width listings advance by the encoded length" {
+    let bytes: Vec<u8> = [1,0,0x93,0,0x10,0,0x82,0x80,2,0x90]
+    assert listing(bytes)? == "c.nop\naddi x1, x0, 1\nc.jr x1\nc.ebreak\n"
+}
+
+test "compressed arithmetic sign extends and selects the right register bank" {
+    assert expand_compact(0x757d)?.word == encode("lui a0,0xfffff")?
+    assert expand_compact(0x839a)?.word == encode("add t2,zero,t1")?
+    assert expand_compact(0x157d)?.word == encode("addi a0,a0,-1")?
+    assert expand_compact(0x8c65)?.word == encode("and s0,s0,s1")?
+}

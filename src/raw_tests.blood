@@ -17,7 +17,7 @@ test "diagnostics use source lines and binary offsets" {
     } catch { Invalid { why } => why }
     assert a == "line 3: add expects 3 operands, got 2"
     let b = try {
-        let _ = listing([0xb3,0,0x31,0,0,1])?
+        let _ = listing([0xb3,0,0x31,0,3,1])?
         ""
     } catch { Invalid { why } => why }
     assert b == "truncated word at byte 4"

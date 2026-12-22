@@ -93,6 +93,7 @@ fn op_mask(form: str) -> u64 {
 }
 
 pub fn disassemble(word: u64) -> str fails { Invalid } {
+    if word <= 65535 && (word & 3) != 3 { return expand_compact(word)?.text.clone() }
     if word > 4294967295 { fail Invalid { why: "instruction exceeds 32 bits" } }
     for op in encodings() {
         if (word & op_mask(op.form)) != op.base { continue }

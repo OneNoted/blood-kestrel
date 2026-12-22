@@ -57,12 +57,14 @@ pub fn listing(bytes: Vec<u8>) -> str fails { Invalid } {
     let out = ""
     let i: u64 = 0
     while i < bytes.len() {
-        let word = read32(bytes,i)?
+        let half = read16(bytes,i)?
+        let compact = (half & 3) != 3
+        let word = if compact { half } else { read32(bytes,i)? }
         try {
             out.push(disassemble(word)?)
             out.push("\n")
         } catch { Invalid { why } => fail Invalid { why: "byte $i: $why" } }
-        i += 4
+        i += if compact { 2u64 } else { 4u64 }
     }
     out
 }
