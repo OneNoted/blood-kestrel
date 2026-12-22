@@ -1,16 +1,22 @@
 namespace kestrel
 
-const USAGE: str = "usage: kestrel link-map BASE INPUT.o ...\n       kestrel inspect INPUT.elf\n       kestrel obj INPUT.s OUTPUT.o\n       kestrel asm INPUT.s OUTPUT.bin [BASE]\n       kestrel map INPUT.s [BASE]\n       kestrel dis INPUT.bin\n       kestrel encode 'INSTRUCTION'\n       kestrel decode WORD"
+const USAGE: str = "usage: kestrel link-bin BASE OUTPUT.bin INPUT.o ...\n       kestrel link-map BASE INPUT.o ...\n       kestrel inspect INPUT.elf\n       kestrel obj INPUT.s OUTPUT.o\n       kestrel asm INPUT.s OUTPUT.bin [BASE]\n       kestrel map INPUT.s [BASE]\n       kestrel dis INPUT.bin\n       kestrel encode 'INSTRUCTION'\n       kestrel decode WORD"
 
 pub fn main() -> u8 {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.os.Libc } {
         let args = std.os.args()
         if args.len() == 1 && args[0] == "--help" { std.sys.Stdio.println(USAGE); return 0 }
         try {
-            if args.len() >= 3 && args[0] == "link-map" {
+            if (args.len() >= 3 && args[0] == "link-map") || (args.len() >= 4 && args[0] == "link-bin") {
+                let begin = if args[0] == "link-map" { 2u64 } else { 3u64 }
                 let inputs: Vec<Input> = []
-                for i in 2..args.len() {
+                for i in begin..args.len() {
                     inputs.push(Input { path: args[i].clone(), bytes: std.sys.Fs.read(args[i])? })
+                }
+                if args[0] == "link-bin" {
+                    let image = link_binary(inputs,unsigned(args[1])?)?
+                    std.sys.Fs.write(args[2],image)?
+                    return 0
                 }
                 let text = link_map(inputs,unsigned(args[1])?)?
                 std.sys.Stdio.println(text.trim())

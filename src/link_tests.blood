@@ -25,3 +25,25 @@ test "link plan refuses duplicate definitions and excessive addresses" {
     } catch { Invalid { why } => why.contains("32-bit") }
     assert overflow
 }
+
+test "linked binary resolves calls and BSS addresses across object boundaries" {
+    let a = input_object("a.o","call f\nla a0,b\n.data\n.word f")?
+    let b = input_object("b.o",".globl f,b\nf: ret\n.bss\n.balign 16\nb: .zero 8")?
+    let bytes = link_binary([a,b],0x80000000)?
+    assert bytes.len() == 24
+    assert read32(bytes,4)? == encode("jalr ra,16(ra)")?
+    assert read32(bytes,12)? == encode("addi a0,a0,24")?
+    assert read32(bytes,20)? == 0x80000010
+}
+
+test "undefined weak symbols resolve to zero while strong symbols fail" {
+    let weak = input_object("weak.o",".weak ext\n.data\n.word ext")?
+    let bytes = link_binary([weak],0x2000)?
+    assert read32(bytes,0)? == 0
+    let strong = input_object("strong.o","call ext")?
+    let message = try {
+        let _ = link_binary([strong],0x2000)?
+        ""
+    } catch { Invalid { why } => why }
+    assert message == "strong.o: .text+0: undefined symbol 'ext'"
+}

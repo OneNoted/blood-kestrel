@@ -1,0 +1,68 @@
+namespace kestrel
+
+fn image_bytes(plan: Plan, inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Invalid } {
+    let image: Vec<u8> = []
+    for group in 0..3 {
+        for i in 0..plan.units.len() {
+            let unit = plan.units[i]
+            for j in 0..unit.elf.sections.len() {
+                let h = unit.elf.sections[j]
+                if block_index(h)? != group || h.size == 0 { continue }
+                let dest = unit.starts[j]-base
+                while image.len() < dest { image.push(0) }
+                image.push_bytes(inputs[i].bytes.slice(h.offset,h.offset+h.size))
+            }
+        }
+    }
+    image
+}
+
+fn anchor_value(plan: Plan, unit: Unit, pc: u64) -> u64 fails { Invalid } {
+    for pair in unit.elf.relocations {
+        if pair.kind == 23 && unit.starts[pair.section]+pair.offset == pc {
+            let target = resolve_symbol(plan,unit,pair.symbol)?
+            return wrap32(target.to_i64()+pair.addend-pc.to_i64())
+        }
+    }
+    fail Invalid { why: "missing HI20 relocation at ${hex(pc)}" }
+}
+
+fn relocate(mut image: Vec<u8>, plan: Plan, unit: Unit, base: u64, rel: Relocation) fails { Invalid } {
+    let h = unit.elf.sections[rel.section]
+    if (h.flags & 2) == 0 || rel.kind == 0 || rel.kind == 51 { return }
+    let size: u64 = if rel.kind == 18 || rel.kind == 19 { 8 } else { 4 }
+    if h.kind == 8 || rel.offset+size > h.size { fail Invalid { why: "relocation exceeds stored section" } }
+    let pc = unit.starts[rel.section]+rel.offset
+    let at = pc-base
+    let target = resolve_symbol(plan,unit,rel.symbol)?
+    if rel.kind == 24 || rel.kind == 25 {
+        if rel.addend != 0 { fail Invalid { why: "unsupported PC-relative low addend" } }
+        let value = anchor_value(plan,unit,target)?
+        if rel.kind == 24 { lower_patch(mut image,at,value)? }
+        else { lower_store_patch(mut image,at,value)? }
+        return
+    }
+    let fix = Fixup { target: "", offset: at, line: 0, kind: rel.kind, addend: rel.addend }
+    apply_fixup(mut image,at,pc,target,fix)?
+}
+
+fn link_bytes(plan: Plan, inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Invalid } {
+    let image = image_bytes(plan,inputs,base)?
+    for unit in plan.units {
+        for rel in unit.elf.relocations {
+            try { relocate(mut image,plan,unit,base,rel)? }
+            catch {
+                Invalid { why } => {
+                    let section = unit.elf.sections[rel.section].name
+                    fail Invalid { why: "${unit.path}: $section+${rel.offset}: $why" }
+                },
+            }
+        }
+    }
+    image
+}
+
+pub fn link_binary(inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Invalid } {
+    let plan = link_plan(inputs,base)?
+    link_bytes(plan,inputs,base)?
+}
