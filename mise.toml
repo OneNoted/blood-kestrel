@@ -45,3 +45,6 @@ transfusion run -- obj examples/pulse/main.s build/pulse.o
 transfusion run -- link 0x80000000 _start build/pulse.elf build/pulse.o
 transfusion run -- run build/pulse.elf 800 examples/pulse/message.bin
 """
+
+[tasks.compressed]
+run = "python tools/compressed.py"
