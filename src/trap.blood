@@ -1,0 +1,34 @@
+namespace kestrel
+
+fn trap_entry(mut cpu: Machine, cause: u64, value: u64, interrupt: bool) {
+    cpu.control.epc = cpu.pc
+    cpu.control.cause = if interrupt { cause | 0x80000000 } else { cause }
+    cpu.control.value = value
+    cpu.control.status = 0x1800 | ((cpu.control.status & 8) << 4)
+    let target = cpu.control.vector & 0xfffffffc
+    if interrupt && (cpu.control.vector & 3) == 1 { target = (target+cause*4) & 0xffffffff }
+    cpu.pc = target
+}
+
+fn machine_return(mut c: Control) -> u64 {
+    c.status = 0x1880 | ((c.status & 128) >> 4)
+    c.epc
+}
+
+fn tick(mut c: Control) {
+    c.cycles = next_counter(c.cycles)
+    c.time = next_counter(c.time)
+}
+
+pub fn cycle(mut cpu: Machine) fails { Fault } {
+    try { step(mut cpu)? }
+    catch {
+        Fault { cause, value, why } => {
+            if cause == 3 || !cpu.control.configured {
+                fail Fault { cause: cause, value: value, why: why }
+            }
+            trap_entry(mut cpu,cause,value,false)
+            tick(mut cpu.control)
+        },
+    }
+}

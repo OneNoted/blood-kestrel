@@ -1,0 +1,19 @@
+namespace kestrel
+
+test "trap handler skips an illegal instruction and restores interrupt enable" {
+    let source = "la t0,handler\ncsrw mtvec,t0\ncsrsi mstatus,8\n.word 0xffffffff\nli a0,7\nebreak\nhandler: csrr a1,mcause\ncsrr a2,mtval\ncsrr a3,mstatus\ncsrr t1,mepc\naddi t1,t1,4\ncsrw mepc,t1\nmret"
+    let cpu = boot(firmware(source)?)?
+    let stop = run_until(mut cpu,32)
+    assert stop.cause == 3 && cpu.regs[10] == 7
+    assert cpu.regs[11] == 2 && cpu.regs[12] == 0xffffffff
+    assert cpu.regs[13] == 0x1880 && cpu.control.status == 0x1888
+    assert cpu.control.cycles == cpu.retired+1
+}
+
+test "vectored mode still sends synchronous exceptions to the base" {
+    let source = "la t0,handler\nori t0,t0,1\ncsrw mtvec,t0\nlw a0,2(zero)\nhandler: ebreak"
+    let cpu = boot(firmware(source)?)?
+    let stop = run_until(mut cpu,10)
+    assert stop.cause == 3 && cpu.control.cause == 4 && cpu.control.value == 2
+    assert cpu.control.epc == 0x80000010
+}
