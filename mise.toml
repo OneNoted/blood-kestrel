@@ -77,3 +77,6 @@ transfusion run -- bench build/beacon.elf examples/beacon/button.bench build/bea
 
 [tasks.waves]
 run = "python tools/waves.py"
+
+[tasks.expressions]
+run = "python tools/expressions.py"
