@@ -49,6 +49,7 @@ fn board_plan(inputs: Vec<Input>, b: Board) -> Plan fails { Invalid } {
 pub fn flash_map(inputs: Vec<Input>, b: Board) -> str fails { Invalid } {
     let plan = board_plan(inputs,b)?
     let text = "entry ${hex(entry_point(plan,b.entry)?)} ${b.entry}\n"
+    text.push(extraction_reasons(plan))
     let data = plan.blocks[2]
     let bss = plan.blocks[3]
     let used = data.physical+data.size-b.flash.base

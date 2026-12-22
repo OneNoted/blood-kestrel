@@ -81,14 +81,20 @@ pub fn main() -> u8 {
             }
             let flash = args.len() >= 4 && (args[0] == "flash" || args[0] == "flash-bin")
             let flash_map_mode = args.len() >= 3 && args[0] == "flash-map"
+            let trace = args.len() >= 4 && args[0] == "link-trace"
             let mapping = args.len() >= 3 && args[0] == "link-map"
             let binary = args.len() >= 4 && args[0] == "link-bin"
             let executable = args.len() >= 5 && args[0] == "link"
-            if flash || flash_map_mode || mapping || binary || executable {
-                let begin = if mapping || flash_map_mode { 2u64 } else if binary || flash { 3u64 } else { 4u64 }
+            if trace || flash || flash_map_mode || mapping || binary || executable {
+                let begin = if mapping || flash_map_mode { 2u64 } else if trace || binary || flash { 3u64 } else { 4u64 }
                 let inputs: Vec<Input> = []
                 for i in begin..args.len() {
                     inputs.push(Input { path: args[i].clone(), bytes: std.sys.Fs.read(args[i])? })
+                }
+                if trace {
+                    let text = link_trace(inputs,unsigned(args[1])?,args[2])?
+                    std.sys.Stdio.println(text.trim())
+                    return 0
                 }
                 if flash || flash_map_mode {
                     let config = board(std.sys.Fs.read_text(args[1])?)?

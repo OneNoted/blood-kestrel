@@ -69,3 +69,22 @@ test "explicit objects satisfy references before libraries and first member wins
     assert read32(link_binary([root,library],0)?,8)? == encode("addi a0,zero,2")?
     assert read32(link_binary([root,library,b],0)?,8)? == encode("addi a0,zero,3")?
 }
+test "trace explains transitive extraction, alignment and dead member omission" {
+    let root = input_object("root.o",".globl start\nstart: call f\nebreak")?
+    let helper = input_object("helper.o",".global f\n.balign 16\nf: ret")?
+    let dead = input_object("dead.o",".global g\ng: ret")?
+    let library = Input { path: "lib.a", bytes: archive([helper,dead,root])? }
+    let text = link_trace([library],0x1000,"start")?
+    assert text.contains("entry needs start from lib.a(root.o)")
+    assert text.contains("lib.a(root.o) needs f from lib.a(helper.o)")
+    assert text.contains("0x0000100c padding 4")
+    assert !text.contains("dead.o")
+}
+
+test "trace catches unresolved dependencies in extracted members" {
+    let start = input_object("startup.o",".globl start\nstart: call missing")?
+    let lib = Input { path: "bad.a", bytes: archive([start])? }
+    let rejected = try { let _ = link_trace([lib],0,"start")?; false }
+                   catch { Invalid { why } => why.contains("bad.a(startup.o)") && why.contains("missing") }
+    assert rejected
+}
