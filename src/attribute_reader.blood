@@ -1,0 +1,81 @@
+namespace kestrel
+
+fn attribute_number(bytes: Vec<u8>, mut pos: u64, limit: u64) -> u64 fails { Invalid } {
+    let n: u64 = 0
+    for shift in 0..5 {
+        if pos >= limit { fail Invalid { why: "truncated ULEB128 attribute" } }
+        let b = bytes[pos].to_u64()
+        pos += 1
+        n = n | ((b & 127) << (7*shift))
+        if b < 128 && n <= 4294967295 { return n }
+    }
+    fail Invalid { why: "oversized ULEB128 attribute" }
+}
+
+fn attribute_string(bytes: Vec<u8>, mut pos: u64, limit: u64) -> str fails { Invalid } {
+    let start = pos
+    while pos < limit && bytes[pos] != 0 { pos += 1 }
+    if pos == limit { fail Invalid { why: "unterminated attribute string" } }
+    let text = std.text.from_utf8_slice(bytes.view_of()[start..pos]) ?? fail Invalid { why: "invalid attribute string" }
+    pos += 1
+    text
+}
+
+fn merge_arch(mut isa: Extensions, name: str) fails { Invalid } {
+    if !name.starts_with("rv32i") { fail Invalid { why: "expected RV32I architecture attributes" } }
+    for feature in name.split("_") {
+        if feature.starts_with("m") { isa.multiply = true }
+        if feature.starts_with("c") || feature.starts_with("zca") { isa.compact = true }
+        if feature.starts_with("zicsr") { isa.csr = true }
+        if feature.starts_with("zifencei") { isa.fence_i = true }
+    }
+}
+
+fn read_file_attributes(mut isa: Extensions, bytes: Vec<u8>, start: u64, end: u64) fails { Invalid } {
+    let pos = start
+    while pos < end {
+        let tag = attribute_number(bytes,mut pos,end)?
+        if tag%2 == 0 { let _ = attribute_number(bytes,mut pos,end)? }
+        else {
+            let text = attribute_string(bytes,mut pos,end)?
+            if tag == 5 { merge_arch(mut isa,text)? }
+        }
+    }
+}
+
+fn read_attributes(mut isa: Extensions, bytes: Vec<u8>, h: Header) fails { Invalid } {
+    let pos = h.offset
+    let limit = pos+h.size
+    if h.size == 0 || bytes[pos] != 65 { fail Invalid { why: "expected attribute format A" } }
+    pos += 1
+    while pos < limit {
+        if limit-pos < 5 { fail Invalid { why: "truncated attribute vendor header" } }
+        let end = pos+read32(bytes,pos)?
+        pos += 4
+        if end <= pos || end > limit { fail Invalid { why: "invalid attribute vendor length" } }
+        let vendor = attribute_string(bytes,mut pos,end)?
+        if vendor != "riscv" { pos = end; continue }
+        while pos < end {
+            let start = pos
+            let kind = attribute_number(bytes,mut pos,end)?
+            if end-pos < 4 { fail Invalid { why: "truncated attribute group" } }
+            let next = start+read32(bytes,pos)?
+            pos += 4
+            if next < pos || next > end { fail Invalid { why: "invalid attribute group length" } }
+            if kind == 1 { read_file_attributes(mut isa,bytes,pos,next)? }
+            pos = next
+        }
+    }
+}
+
+fn linked_attributes(plan: Plan, inputs: Vec<Input>) -> Part fails { Invalid } {
+    let isa = Extensions { compact: plan.compact }
+    for i in 0..plan.units.len() {
+        for h in plan.units[i].elf.sections {
+            if h.kind != 0x70000003 { continue }
+            try { read_attributes(mut isa,inputs[i].bytes,h)? }
+            catch { Invalid { why } => fail Invalid { why: "${inputs[i].path}: .riscv.attributes: $why" } }
+        }
+    }
+    attributes(isa)?
+}

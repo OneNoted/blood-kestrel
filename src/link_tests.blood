@@ -73,3 +73,27 @@ test "entry must be globally visible code" {
         assert failed
     }
 }
+test "linked architecture attributes combine supported input extensions" {
+    let a = input_object("a",".globl start\nstart: c.nop\nfence.i\nret")?
+    let b = input_object("b","csrr a1,mcycle\nmul a0,a1,a2")?
+    let bytes = link_executable([a,b],0x1000,"start")?
+    let elf = read_elf(bytes)?
+    let features = Extensions {}
+    for h in elf.sections {
+        if h.kind == 0x70000003 { read_attributes(mut features,bytes,h)? }
+    }
+    assert features.compact && features.multiply && features.csr && features.fence_i
+}
+
+test "attribute record lengths cannot cross section boundaries" {
+    let a = input_object("broken.o",".globl start\nstart: ebreak")?
+    let elf = read_elf(a.bytes)?
+    for h in elf.sections {
+        if h.kind == 0x70000003 { patch32(mut a.bytes,h.offset+12,0x1000)? }
+    }
+    let failed = try {
+        let _ = link_executable([a],0x1000,"start")?
+        false
+    } catch { Invalid { why } => why.contains("broken.o: .riscv.attributes: invalid attribute group length") }
+    assert failed
+}
