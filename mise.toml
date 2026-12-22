@@ -101,3 +101,15 @@ run = "python tools/gallery.py"
 
 [tasks.coverage]
 run = "python tools/coverage.py"
+
+[tasks.atomics]
+run = "python tools/atomics.py"
+
+[tasks.tickets]
+run = """
+mkdir -p build/tickets
+transfusion run -- obj examples/tickets/start.s build/tickets/start.o
+clang --target=riscv32 -march=rv32imac -mabi=ilp32 -mno-relax -Os -ffreestanding -c examples/tickets/worker.c -o build/tickets/worker.o
+transfusion run -- link 0x80000000 _start build/tickets/firmware.elf build/tickets/start.o build/tickets/worker.o
+transfusion run -- cluster build/tickets/firmware.elf 4 10000
+"""
