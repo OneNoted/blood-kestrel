@@ -1,0 +1,22 @@
+namespace kestrel
+
+test "Branches profile distinguishes taken branches to fallthrough" {
+    let d = debugger(firmware("beq zero,zero,4\nbne zero,zero,4\nebreak")?)?
+    let log = debug_script(mut d,"profile on\ncontinue\nbranches")?
+    assert log.contains("taken=1 fallthrough=0") && log.contains("taken=0 fallthrough=1")
+    let _ = command(mut d,"profile reset")?
+    assert command(mut d,"branches")? == "no recorded branches"
+}
+
+test "Bench profiling combines compressed decisions without counting idle cycles" {
+    let image = firmware("li a0,3\nloop: c.addi a0,-1\nc.bnez a0,loop\nwfi")?
+    let p = Profile { enabled: true }
+    let wave = Wave {}
+    let s = schedule("limit 20\nstop limit")?
+    for i in 0..2 {
+        let cpu = boot(image)?
+        let _ = measured_bench(mut cpu,s,mut wave,mut p)?
+    }
+    assert p.retired == 16 && p.idle == 24 && p.sites.len() == 4
+    assert p.sites[2].taken == 4 && p.sites[2].count == 6
+}

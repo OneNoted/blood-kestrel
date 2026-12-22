@@ -2,6 +2,8 @@ namespace kestrel
 
 @derive(Copy)
 struct Hot {
+    branch: bool = false
+    taken: u64 = 0
     pc: u64
     count: u64 = 1
 }
@@ -33,9 +35,12 @@ fn sample(mut p: Profile, cpu: Machine, pc: u64, retired: bool) {
     }
     if p.slots.lookup(pc) is .Some(i) {
         p.sites[i].count += 1
+        if cpu.last_taken { p.sites[i].taken += 1 }
     } else if p.sites.len() < 65536 {
         p.slots.insert(pc,p.sites.len())
-        p.sites.push(Hot { pc: pc })
+        let branch = (cpu.last.word & 127) == 0x63
+        let hits: u64 = if cpu.last_taken { 1 } else { 0 }
+        p.sites.push(Hot { pc: pc, branch: branch, taken: hits })
     } else { p.untracked += 1 }
 }
 
@@ -83,4 +88,16 @@ fn profile_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
     let count = unsigned(arg)?
     if count == 0 || count > 100 { fail Invalid { why: "expected 1 through 100 profile entries" } }
     print_profile(d,count)
+}
+fn branch_profile(d: Debugger, line: Line) -> str fails { Invalid } {
+    arity(line,0)?
+    let output = ""
+    for h in d.profile.sites {
+        if !h.branch { continue }
+        if output != "" { output.push("\n") }
+        output.push("${identify(d,h.pc)} taken=${h.taken} fallthrough=${h.count-h.taken}")
+        if output.len() > 4194304 { fail Invalid { why: "branch profile exceeds 4 MiB" } }
+    }
+    if output == "" { return "no recorded branches" }
+    output
 }

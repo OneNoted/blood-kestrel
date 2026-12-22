@@ -1,6 +1,7 @@
 namespace kestrel
 
 pub struct Machine {
+    last_taken: bool = false
     pwm: Pwm = Pwm {}
     gpio: Gpio = Gpio {}
     last_rd: u64 = 0
@@ -31,6 +32,7 @@ pub fn step(mut cpu: Machine) fails { Fault } {
     let instruction = fetch_instruction(cpu.mem,cpu.pc)?
     let word = instruction.word
     let opcode = word & 127
+    let decision = false
     let code = (word >> 12) & 7
     let rd = (word >> 7) & 31
     let a = register(cpu,(word >> 15) & 31)
@@ -45,7 +47,8 @@ pub fn step(mut cpu: Machine) fails { Fault } {
         store_register(mut cpu,word,code,a,b)?
         rd = 0
     } else if opcode == 0x63 {
-        if taken(word,code,a,b)? { next = target_address(cpu.pc,branch_offset(word),false,cpu.mem.compact)? }
+        decision = taken(word,code,a,b)?
+        if decision { next = target_address(cpu.pc,branch_offset(word),false,cpu.mem.compact)? }
         rd = 0
     } else if opcode == 0x6f {
         value = next
@@ -70,6 +73,7 @@ pub fn step(mut cpu: Machine) fails { Fault } {
     cpu.pc = next
     cpu.retired += 1
     cpu.last = instruction
+    cpu.last_taken = decision
     cpu.last_rd = rd
     retire(mut cpu.control,word)
     advance_pwm(mut cpu)

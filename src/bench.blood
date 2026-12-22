@@ -25,6 +25,11 @@ pub fn bench(mut cpu: Machine, s: Schedule) -> str fails { Invalid } {
 }
 
 pub fn run_bench(mut cpu: Machine, s: Schedule, mut wave: Wave) -> str fails { Invalid } {
+    let profile = Profile {}
+    measured_bench(mut cpu,s,mut wave,mut profile)?
+}
+
+pub fn measured_bench(mut cpu: Machine, s: Schedule, mut wave: Wave, mut profile: Profile) -> str fails { Invalid } {
     if wave.enabled { wave = Wave { enabled: true } }
     let cursor: u64 = 0
     let tick: u64 = 0
@@ -38,7 +43,10 @@ pub fn run_bench(mut cpu: Machine, s: Schedule, mut wave: Wave) -> str fails { I
         }
         if wave.enabled { wave_sample(mut wave,cpu,tick,s.period)? }
         if tick == s.limit { break }
+        let pc = cpu.pc
+        let before = cpu.retired
         if !bench_tick(mut cpu,tick)? { stop = "ebreak"; break }
+        if profile.enabled { sample(mut profile,cpu,pc,cpu.retired != before) }
         tick += 1
     }
     if stop != s.stop { fail Invalid { why: "bench tick $tick: expected ${s.stop}, got $stop at ${hex(cpu.pc)}" } }

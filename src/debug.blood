@@ -66,6 +66,7 @@ pub fn command(mut d: Debugger, text: str) -> str fails { Invalid } {
         return "queued ${pending.len()} bytes"
     }
     if line.name == "profile" { return profile_command(mut d,line)? }
+    if line.name == "branches" { return branch_profile(d,line)? }
     if line.name == "bt" { arity(line,0)?; return backtrace(d) }
     if line.name == "next" || line.name == "finish" { return resume_command(mut d,line)? }
     if line.name == "watch" || line.name == "unwatch" { return watch_command(mut d,line)? }
