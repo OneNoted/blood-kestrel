@@ -1,0 +1,93 @@
+namespace kestrel
+
+struct ArchiveIndex {
+    names: Vec<u8> = []
+    owners: Vec<u64> = []
+    long_names: Vec<u8> = []
+    fields: Vec<str> = []
+}
+
+fn member_name(path: str) -> str fails { Invalid } {
+    let name = ""
+    for component in path.split("/") { name = component.clone() }
+    if name == "" || name.len() > 4096 || name == "." || name == ".." || name.starts_with("__.SYMDEF") {
+        fail Invalid { why: "invalid or reserved member name" }
+    }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c < 32 || c == 127 { fail Invalid { why: "control byte in member name" } }
+    }
+    name
+}
+
+fn index_object(mut index: ArchiveIndex, input: Input) fails { Invalid } {
+    let name = member_name(input.path)?
+    let field = "$name/"
+    if name.len() > 15 || name.contains(" ") {
+        field = "/${index.long_names.len()}"
+        index.long_names.push_bytes("$name/\n")
+    }
+    let unit = read_unit(input)?
+    for sym in unit.elf.symbols {
+        if sym.binding == 0 || sym.section == 0 || sym.name == "" { continue }
+        index.owners.push(index.fields.len())
+        index.names.push_bytes(sym.name)
+        index.names.push(0)
+    }
+    index.fields.push(field)
+}
+
+fn archive_header(mut bytes: Vec<u8>, field: str, size: u64) fails { Invalid } {
+    let at = bytes.len()
+    let number = "$size"
+    if field.len() > 16 || number.len() > 10 { fail Invalid { why: "archive header exceeds field width" } }
+    bytes.push_bytes(field)
+    while bytes.len() < at+16 { bytes.push(32) }
+    bytes.push_bytes("0           0     0     644     ")
+    bytes.push_bytes(number)
+    while bytes.len() < at+58 { bytes.push(32) }
+    bytes.push(96)
+    bytes.push(10)
+}
+
+fn archive_prefix(index: ArchiveIndex, inputs: Vec<Input>) -> Vec<u8> fails { Invalid } {
+    let count = index.owners.len()
+    let size = 4+4*count+index.names.len()
+    let offset = 8+60+size
+    if index.long_names.len() > 0 { offset += 60+index.long_names.len() }
+    let offsets: Vec<u64> = []
+    for input in inputs {
+        offsets.push(offset)
+        offset += 60+aligned(input.bytes.len(),2)
+        if offset > 4294967295 { fail Invalid { why: "archive exceeds 32-bit file offsets" } }
+    }
+    let out: Vec<u8> = []
+    out.push_bytes("!<arch>\n")
+    archive_header(mut out,"/",size)?
+    emit_big(mut out,count,4)
+    for owner in index.owners { emit_big(mut out,offsets[owner],4) }
+    out.push_bytes(index.names)
+    if index.long_names.len() > 0 {
+        archive_header(mut out,"//",index.long_names.len())?
+        out.push_bytes(index.long_names)
+    }
+    out
+}
+
+pub fn archive(inputs: Vec<Input>) -> Vec<u8> fails { Invalid } {
+    if inputs.len() > 65536 { fail Invalid { why: "more than 65536 input objects" } }
+    let index = ArchiveIndex {}
+    for input in inputs {
+        try { index_object(mut index,input)? }
+        catch { Invalid { why } => fail Invalid { why: "${input.path}: $why" } }
+    }
+    if index.names.len()%2 != 0 { index.names.push(0) }
+    if index.long_names.len()%2 != 0 { index.long_names.push(10) }
+    let out = archive_prefix(index,inputs)?
+    for i in 0..inputs.len() {
+        archive_header(mut out,index.fields[i],inputs[i].bytes.len())?
+        out.push_bytes(inputs[i].bytes)
+        if out.len()%2 != 0 { out.push(10) }
+    }
+    out
+}
