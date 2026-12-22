@@ -1,6 +1,7 @@
 namespace kestrel
 
 pub struct Machine {
+    last_rd: u64 = 0
     last: Fetched = Fetched { word: 0, size: 0 }
     access: Transfer = Transfer {}
     control: Control = Control {}
@@ -67,5 +68,6 @@ pub fn step(mut cpu: Machine) fails { Fault } {
     cpu.pc = next
     cpu.retired += 1
     cpu.last = instruction
+    cpu.last_rd = rd
     retire(mut cpu.control,word)
 }

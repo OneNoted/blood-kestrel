@@ -135,3 +135,19 @@ test "debug checks fail at the first state mismatch with actual and expected val
         assert bad
     }
 }
+test "trace keeps original compact forms and historical outcomes across ring wrap" {
+    let d = debugger(firmware("c.addi a0,1\nc.j start")?)?
+    let _ = command(mut d,"step 260")?
+    let text = command(mut d,"trace 256")?
+    assert text.starts_with("5  0x80000000 <start>  c.addi x10, 1 -> 0x80000002 x10=0x00000003")
+    assert text.contains("259  0x80000000 <start>  c.addi x10, 1 -> 0x80000002 x10=0x00000082")
+    assert text.contains("260  0x80000002  c.j -2 -> 0x80000000")
+}
+
+test "trace distinguishes idle ticks, trap entry and data transfers" {
+    let source = "la a0,handler\ncsrw mtvec,a0\necall\nhandler: la a1,data\nlw a0,0(a1)\nwfi\n.data\ndata: .word 2"
+    let d = debugger(firmware(source)?)?
+    let text = debug_script(mut d,"step 9\ntrace")?
+    assert text.contains("trap cause=0x0000000b")
+    assert text.contains("x10=0x00000002 read") && text.contains("idle")
+}

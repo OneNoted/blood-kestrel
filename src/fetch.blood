@@ -2,18 +2,20 @@ namespace kestrel
 
 @derive(Copy)
 struct Fetched {
+    raw: u64 = 0
     word: u64
     size: u64
 }
 
 fn fetch_instruction(mem: Memory, pc: u64) -> Fetched fails { Fault } {
-    if !mem.compact { return Fetched { word: fetch(mem,pc)?, size: 4 } }
+    if !mem.compact { let word = fetch(mem,pc)?; return Fetched { word: word, raw: word, size: 4 } }
     let half = read_memory(mem,pc,2,1)?
     if (half & 3) == 3 {
         let high = read_memory(mem,(pc+2) & 0xffffffff,2,1)?
-        return Fetched { word: half | (high << 16), size: 4 }
+        let word = half | (high << 16)
+        return Fetched { word: word, raw: word, size: 4 }
     }
     let expanded = try { expand_compact(half)? }
     catch { Invalid { why } => fail Fault { cause: 2, value: half, why: why } }
-    Fetched { word: expanded.word, size: 2 }
+    Fetched { word: expanded.word, raw: half, size: 2 }
 }
