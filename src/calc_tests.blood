@@ -51,3 +51,26 @@ test "remainder and compound relocation addends preserve signs after substitutio
     let bytes = assemble_at(".equ N,4\nbase: .word 11%N,base-N+2",0x1000)?
     assert read32(bytes,0)? == 3 && read32(bytes,4)? == 0xffe
 }
+test "absolute high and low modifiers carry nested expressions and emit no fixups" {
+    let source = ".equ BASE,0x10000800\nlui a0,%hi(BASE)\naddi a0,a0,%lo(BASE)\nlw a1,%lo(BASE+(2<<2))(a0)"
+    let bytes = assemble(source)?
+    assert read32(bytes,0)? == encode("lui a0,0x10001")?
+    assert read32(bytes,4)? == encode("addi a0,a0,-2048")?
+    assert read32(bytes,8)? == encode("lw a1,-2040(a0)")?
+    assert read_elf(object(source)?)?.relocations.len() == 0
+    assert encode("sw a1,%lo(-1)(a0)")? == encode("sw a1,-1(a0)")?
+}
+
+test "nested symbolic modifier addends keep ELF relocation type and target" {
+    let src = "lui a0,%hi(ptr+(2<<5))\nsw a1,%lo(ptr+(2<<5))(a0)"
+    let elf = read_elf(object(src)?)?
+    assert elf.relocations[0].addend == 64 && elf.relocations[0].kind == 26
+    assert elf.relocations[1].addend == 64 && elf.relocations[1].kind == 28
+}
+
+test "malformed and unsupported absolute modifiers fail before encoding" {
+    for s in ["lui a0,%hi()","lui a0,%hi((4)","auipc a0,%pcrel_hi(1)","lw a0,%lo(4)+8(a1)","sw a0,%lo(4)junk(a1)"] {
+        let rejected = try { let _ = assemble(s)?; false } catch { Invalid { why } => why.contains("line 1") }
+        assert rejected
+    }
+}

@@ -15,19 +15,39 @@ fn modifier_kind(line: Line, modifier: str) -> u64 fails { Invalid } {
     fail Invalid { why: "$modifier is invalid for $name" }
 }
 
+fn modifier_end(text: str) -> u64 fails { Invalid } {
+    let depth: u64 = 1
+    for i in 0..text.len() {
+        if text.byte(i) == '(' { depth += 1 }
+        if text.byte(i) == ')' {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+    }
+    fail Invalid { why: "unclosed relocation modifier" }
+}
+
 fn lower_modifier(mut section: Section, mut line: Line, n: u64) fails { Invalid } {
     if line.args.len() == 0 { return }
     let i = line.args.len()-1
     let arg = line.args[i].clone()
     if !arg.starts_with("%") { return }
     let pair = arg.split_once("(") ?? fail Invalid { why: "missing '(' after relocation modifier" }
-    let value = pair.after.split_once(")") ?? fail Invalid { why: "unclosed relocation modifier" }
+    let end = modifier_end(pair.after)?
+    let expr = pair.after[0..end].trim()
+    if expr == "" { fail Invalid { why: "empty relocation expression" } }
+    let tail = pair.after[end+1..pair.after.len()].trim()
+    if tail != "" && !tail.starts_with("(") { fail Invalid { why: "unexpected text after relocation" } }
     let kind = modifier_kind(line,pair.before)?
-    let fix = symbolic(value.before.trim(),kind,n,section.data.len())?
+    if kind >= 26 && !symbol_start(expr.byte(0)) {
+        let value = bits(integer(expr)?,32)
+        let field = if kind == 26 { hi20(value).to_i64() } else { lo12(value) }
+        line.args[i] = "$field$tail"
+        return
+    }
+    let fix = symbolic(expr,kind,n,section.data.len())?
     if (kind == 24 || kind == 25) && fix.addend != 0 { fail Invalid { why: "PC-relative low relocation requires a plain anchor label" } }
     section.fixups.push(move fix)
-    let tail = value.after.trim()
-    if tail != "" && !tail.starts_with("(") { fail Invalid { why: "unexpected text after relocation" } }
     line.args[i] = "0$tail"
 }
 

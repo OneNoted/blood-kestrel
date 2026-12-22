@@ -45,7 +45,11 @@ fn encodings() -> Vec<Encoding> {
 pub fn encode(text: str) -> u64 fails { Invalid } {
     let line = parse_line(text)?
     if line.name.starts_with("c.") { return compact_encode(line)? }
-    encode_line(alias(line)?)?
+    let expanded = alias(line)?
+    let section = Section {}
+    lower_modifier(mut section,mut expanded,1)?
+    if section.fixups.len() != 0 { fail Invalid { why: "symbolic operands require a module" } }
+    encode_line(expanded)?
 }
 
 fn encode_line(line: Line) -> u64 fails { Invalid } {
