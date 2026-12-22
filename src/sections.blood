@@ -2,7 +2,7 @@ namespace kestrel
 
 struct Module {
     sections: Vec<Section> = []
-    globals: Vec<str> = []
+    declarations: Vec<Symbol> = []
     active: u64 = 0
 }
 
@@ -15,9 +15,12 @@ fn new_module() -> Module {
     m
 }
 
-fn is_global(m: Module, name: str) -> bool {
-    for s in m.globals { if s == name { return true } }
-    false
+fn scope_name(m: Module, name: str) -> str {
+    let i = find_symbol(m.declarations,name)
+    if i == m.declarations.len() { return "local" }
+    if m.declarations[i].binding == 2 { return "weak" }
+    if m.declarations[i].binding == 1 { return "global" }
+    "local"
 }
 
 fn switch_section(mut m: Module, name: str) fails { Invalid } {
@@ -35,11 +38,14 @@ fn section_directive(mut m: Module, stmt: Line) -> bool fails { Invalid } {
     } else if op == ".text" || op == ".rodata" || op == ".data" || op == ".bss" {
         arity(stmt,0)?
         switch_section(mut m,op)?
-    } else if op == ".global" || op == ".globl" || op == ".extern" {
+    } else if op == ".type" || op == ".size" {
+        metadata(mut m,stmt)?
+    } else if op == ".weak" || op == ".global" || op == ".globl" || op == ".extern" {
         if stmt.args.len() == 0 { fail Invalid { why: "expected a symbol name" } }
         for name in stmt.args {
-            validate_name(name)?
-            if !is_global(m,name) { m.globals.push(name.clone()) }
+            let i = declaration(mut m,name)?
+            if op == ".weak" { m.declarations[i].binding = 2 }
+            else if m.declarations[i].binding != 2 { m.declarations[i].binding = 1 }
         }
     } else { return false }
     true
@@ -81,7 +87,7 @@ pub fn symbol_map(source: str, base: u64) -> str fails { Invalid } {
         for label in section.labels {
             if label.name.starts_with(".L@") { continue }
             let at = starts[i]+label.offset
-            let scope = if is_global(m,label.name) { "global" } else { "local" }
+            let scope = scope_name(m,label.name)
             text.push("${hex(at)} ${section.name} $scope ${label.name}\n")
         }
     }

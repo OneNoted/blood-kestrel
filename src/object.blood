@@ -15,11 +15,12 @@ pub fn object(source: str) -> Vec<u8> fails { Invalid } {
     let m = parse_module(source)?
     let parts: Vec<Part> = []
     for s in m.sections {
-        if s.fixups.len() != 0 || s.labels.len() != 0 || m.globals.len() != 0 {
-            fail Invalid { why: "symbol-bearing object not yet supported" }
+        if s.fixups.len() != 0 {
+            fail Invalid { why: "relocation records required" }
         }
         parts.push(section_part(s))
     }
+    append_symbols(mut parts,collect_symbols(m)?)
     let elf = elf_header(1,0,0,parts.len())
     finish_elf(mut elf,parts)?
     elf

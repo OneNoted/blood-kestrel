@@ -15,3 +15,16 @@ test "ELF32 header and loadable sections have standard offsets" {
     assert read32(bytes,table+180)? == 4096
     assert bytes.len() < 1024
 }
+
+test "symbol table separates local and global entries with metadata" {
+    let bytes = object(".global f\n.type f,@function\nf: nop\nloop: ret\n.size f, . - f\n.weak optional")?
+    let symtab = read32(bytes,32)?+5*40
+    assert read32(bytes,symtab+24)? == 6
+    assert read32(bytes,symtab+28)? == 2
+    let entries = read32(bytes,symtab+16)?
+    assert read32(bytes,entries+20)? == 4
+    assert read32(bytes,entries+40)? == 8
+    assert bytes[entries+44] == 0x12
+    assert bytes[entries+60] == 0x20
+    assert read16(bytes,entries+62)? == 0
+}
