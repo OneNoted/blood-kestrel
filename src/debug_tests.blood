@@ -164,3 +164,22 @@ test "global names resolve over duplicate locals and mapping symbols never mask 
     } catch { Invalid { why } => why.contains("ambiguous") }
     assert ambiguous
 }
+test "Source stepping skips unmapped code, columns and line zero but respects breakpoints" {
+    let d = debugger(firmware("nop\nnop\nnop\nnop\nebreak")?)?
+    d.lines = sample_lines([0,5,2,4,0,0,128,1,2,4,5,7,1,2,4,3,127,1,2,4,3,8,1,2,4,0,1,1])?
+    assert command(mut d,"source")? == "0x80000000 ??"
+    assert command(mut d,"step-line")?.contains("src/app.c:1:0")
+    assert command(mut d,"break-line app.c,8")?.contains("0x80000010")
+    assert command(mut d,"step-line")?.starts_with("breakpoint")
+    assert command(mut d,"source")?.contains("src/app.c:8:7")
+    assert command(mut d,"source start+8")?.contains("src/app.c:1:7")
+    assert command(mut d,"source start+20")?.ends_with("??")
+}
+
+test "Line steps across statement boundaries and respects a tick budget" {
+    let d = debugger(firmware("nop\nnop\nnop\nebreak")?)?
+    d.lines = sample_lines([0,5,2,0,0,0,128,1,2,8,3,5,1,2,4,0,1,1])?
+    assert command(mut d,"step-line 1")?.contains("tick limit")
+    assert command(mut d,"step-line")?.contains("src/app.c:6:0")
+    assert command(mut d,"step-line")?.starts_with("ebreak")
+}

@@ -1,0 +1,83 @@
+namespace kestrel
+
+fn debugger_lines(bytes: Vec<u8>, elf: Elf, mem: Memory) -> SourceMap fails { Invalid } {
+    let map = read_lines(bytes,elf)?
+    let valid: Vec<LineRange> = []
+    for row in map.ranges {
+        let start = row.first.address
+        let present = try { check_pc(mem,start)?; true } catch { Invalid { why } => false }
+        if present { valid.push(row) }
+    }
+    valid.sort_by_key(|row: LineRange| -> u64 { row.first.address })
+    for i in 1..valid.len() {
+        if valid[i-1].end > valid[i].first.address { fail Invalid { why: "overlapping source address ranges" } }
+    }
+    map.ranges = move valid
+    map
+}
+
+fn attach_symbols(mut d: Debugger, bytes: Vec<u8>) fails { Invalid } {
+    let elf = read_elf(bytes)?
+    let error = ""
+    let map = try { debugger_lines(bytes,elf,d.cpu.mem)? }
+    catch { Invalid { why } => { error = why; SourceMap {} } }
+    d.symbols = move elf.symbols
+    d.lines = move map
+    d.line_error = error
+}
+
+fn lookup_line(map: SourceMap, pc: u64) -> Location {
+    let left: u64 = 0
+    let right = map.ranges.len()
+    while left < right {
+        let mid = (left+right)/2
+        let row = map.ranges[mid]
+        if pc < row.first.address { right = mid }
+        else if pc >= row.end { left = mid+1 }
+        else { return row.first }
+    }
+    Location { line: 0, statement: false }
+}
+
+fn different_line(map: SourceMap, from: Location, current: Location) -> bool {
+    if current.line == 0 { return false }
+    if from.line != current.line { return true }
+    map.paths[from.file] != map.paths[current.file]
+}
+
+fn source_line_pc(map: SourceMap, path: str, line: i64) -> u64 fails { Invalid } {
+    if line == 0 || path == "" { fail Invalid { why: "expected a file and positive line number" } }
+    let chosen = ""
+    let target: u64 = 4294967296
+    let statement = false
+    for row in map.ranges {
+        let location = row.first
+        if location.line != line { continue }
+        let name = map.paths[location.file]
+        if name != path && !name.ends_with("/$path") { continue }
+        if chosen != "" && chosen != name { fail Invalid { why: "ambiguous source path '$path'" } }
+        if chosen == "" || (location.statement && !statement) {
+            chosen = name.clone()
+            target = location.address
+            statement = location.statement
+        }
+    }
+    if chosen == "" { fail Invalid { why: "no code at $path:$line" } }
+    target
+}
+
+fn source_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
+    if d.line_error != "" { fail Invalid { why: d.line_error.clone() } }
+    if d.lines.ranges.len() == 0 { fail Invalid { why: "no source lines" } }
+    if line.name == "step-line" { return resume_command(mut d,line)? }
+    if line.name == "break-line" {
+        arity(line,2)?
+        let pc = source_line_pc(d.lines,line.args[0],unsigned(line.args[1])?.to_i64())?
+        return breakpoint_command(mut d,Line { name: "break", args: [hex(pc)] })?
+    }
+    let pc = d.cpu.pc
+    if line.args.len() > 0 { arity(line,1)?; pc = debug_address(d,line.args[0])? }
+    let loc = lookup_line(d.lines,pc)
+    if loc.line == 0 { return "${hex(pc)} ??" }
+    "${hex(pc)} ${location_name(d.lines,loc)}"
+}

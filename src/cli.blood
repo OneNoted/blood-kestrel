@@ -81,8 +81,8 @@ fn simulation_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fail
     else { boot(bytes)? }
     if args.len() == pos+3 { receive(mut cpu,std.sys.Fs.read(args[pos+2])?)? }
     if debug {
-        let elf = read_elf(bytes)?
-        let session = Debugger { cpu: move cpu, symbols: move elf.symbols }
+        let session = Debugger { cpu: move cpu, symbols: [] }
+        attach_symbols(mut session,bytes)?
         let text = debug_script(mut session,std.sys.Fs.read_text(args[pos+1])?)?
         if text != "" { std.sys.Stdio.println(text.trim()) }
         return 0

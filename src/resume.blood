@@ -50,7 +50,8 @@ fn breakpoint_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
 }
 
 fn advance_debugger(mut d: Debugger, limit: u64, destination: u64, mode: str) -> str {
-    let skip = d.resume || mode == "step" || mode == "next" || mode == "finish"
+    let skip = d.resume || mode == "step" || mode == "next" || mode == "finish" || mode == "step-line"
+    let initial = lookup_line(d.lines,d.cpu.pc)
     let depth = d.stack.len()
     d.resume = false
     for i in 0..limit+1 {
@@ -59,6 +60,13 @@ fn advance_debugger(mut d: Debugger, limit: u64, destination: u64, mode: str) ->
             return paused(mut d,"breakpoint","breakpoint")
         }
         if d.cpu.pc == destination { return paused(mut d,"target","reached target") }
+        if i > 0 && mode == "step-line" {
+            let current = lookup_line(d.lines,d.cpu.pc)
+            if different_line(d.lines,initial,current) {
+                let desc = location_name(d.lines,current)
+                return paused(mut d,"step-line",desc)
+            }
+        }
         if i > 0 && (mode == "next" || mode == "finish") {
             if !d.stack_ok { return paused(mut d,"overflow","call history exceeded 256 frames") }
             if d.stack.len() < depth || (mode == "next" && d.stack.len() == depth) { return paused(mut d,mode,mode) }

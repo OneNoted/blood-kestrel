@@ -1,6 +1,8 @@
 namespace kestrel
 
 pub struct Debugger {
+    lines: SourceMap = SourceMap {}
+    line_error: str = ""
     meter: StackMeter = StackMeter {}
     history: Vec<Event> = []
     stop: str = "entry"
@@ -16,8 +18,9 @@ pub struct Debugger {
 }
 
 pub fn debugger(bytes: Vec<u8>) -> Debugger fails { Invalid } {
-    let elf = read_elf(bytes)?
-    Debugger { cpu: boot(bytes)?, symbols: move elf.symbols }
+    let d = Debugger { cpu: boot(bytes)?, symbols: [] }
+    attach_symbols(mut d,bytes)?
+    d
 }
 
 fn debug_base(d: Debugger, s: str) -> u64 fails { Invalid } {
@@ -53,6 +56,7 @@ pub fn command(mut d: Debugger, text: str) -> str fails { Invalid } {
     let source = strip_comment(text)
     if source == "" { return "" }
     let line = parse_line(source)?
+    if line.name == "source" || line.name == "break-line" || line.name == "step-line" { return source_command(mut d,line)? }
     if line.name == "stack" { return stack_command(mut d,line)? }
     if line.name == "trace" { return recent(d,line)? }
     if line.name == "send" {
