@@ -1,0 +1,76 @@
+namespace kestrel
+
+@derive(Copy)
+pub struct Bank {
+    base: u64 = 0
+    size: u64 = 0
+}
+
+pub struct Board {
+    flash: Bank = Bank {}
+    ram: Bank = Bank {}
+    stack: u64 = 0
+    entry: str = ""
+}
+
+fn capacity(s: str) -> u64 fails { Invalid } {
+    let factor: u64 = 1
+    if s.ends_with("K") { factor = 1024 }
+    if s.ends_with("M") { factor = 1048576 }
+    let digits = if factor == 1 { s.clone() } else { s[0..s.len()-1].trim() }
+    let size = unsigned(digits)?*factor
+    if size == 0 || size > 16777216 { fail Invalid { why: "expected a size from 1 byte to 16 MiB" } }
+    size
+}
+
+fn board_bank(line: Line, alignment: u64) -> Bank fails { Invalid } {
+    arity(line,2)?
+    let base = unsigned(line.args[0])?
+    let size = capacity(line.args[1])?
+    if base%alignment != 0 || size%alignment != 0 {
+        fail Invalid { why: "${line.name} base and size must be multiples of $alignment" }
+    }
+    if base+size > 4294967295 { fail Invalid { why: "end of ${line.name} must fit in an RV32 pointer" } }
+    if device_address(base,base+size) { fail Invalid { why: "${line.name} overlaps MMIO" } }
+    Bank { base: base, size: size }
+}
+
+fn configure_board(mut b: Board, line: Line) fails { Invalid } {
+    let key = line.name
+    if key == "flash" && b.flash.size == 0 { b.flash = board_bank(line,4)?; return }
+    if key == "ram" && b.ram.size == 0 { b.ram = board_bank(line,16)?; return }
+    if key == "stack" && b.stack == 0 {
+        arity(line,1)?
+        b.stack = capacity(line.args[0])?
+        if b.stack%16 != 0 { fail Invalid { why: "stack must be a multiple of 16 bytes" } }
+        return
+    }
+    if key == "entry" && b.entry == "" {
+        arity(line,1)?
+        validate_name(line.args[0])?
+        b.entry = line.args[0].clone()
+        return
+    }
+    fail Invalid { why: "unknown or repeated board option '$key'" }
+}
+
+pub fn board(source: str) -> Board fails { Invalid } {
+    let b = Board {}
+    let n: u64 = 0
+    for raw in source.split("\n") {
+        n += 1
+        let text = strip_comment(raw)
+        if text == "" { continue }
+        try { configure_board(mut b,parse_line(text)?)? }
+        catch { Invalid { why } => fail Invalid { why: "board line $n: $why" } }
+    }
+    if b.flash.size == 0 || b.ram.size == 0 || b.stack == 0 || b.entry == "" {
+        fail Invalid { why: "board requires flash, ram, stack and entry" }
+    }
+    if b.stack > b.ram.size { fail Invalid { why: "stack exceeds RAM" } }
+    if b.ram.size+b.flash.size > 16777216 { fail Invalid { why: "combined memory exceeds 16 MiB" } }
+    if b.ram.base < b.flash.base+b.flash.size && b.flash.base < b.ram.base+b.ram.size {
+        fail Invalid { why: "flash and RAM overlap" }
+    }
+    b
+}

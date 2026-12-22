@@ -1,0 +1,26 @@
+namespace kestrel
+
+const TEST_BOARD: str = "flash 0x08000000,256K\nram 0x20000000,64K\nstack 4K\nentry _start"
+
+test "board memory sizes are binary and regions may be adjacent" {
+    let b = board("entry reset\nstack 16\nram 0x100000,1M\nflash 0,1024K # boot")?
+    assert b.flash.size == 1048576 && b.ram.base == b.flash.size
+    assert b.stack == 16 && b.entry == "reset"
+}
+
+test "board checks range collisions, reserved devices and alignment" {
+    for s in ["flash 0x20000000,16","flash 0x02004000,8","flash 0xfffffffc,4","flash 0,0","flash 0,16M"] {
+        let rejected = try {
+            let _ = board("$s\nram 0x20000000,4K\nstack 1K\nentry reset")?
+            false
+        } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+    for line in ["stack 16","entry again","ram 0,8","extra key"] {
+        let rejected = try {
+            let _ = board("$TEST_BOARD\n$line")?
+            false
+        } catch { Invalid { why } => why.contains("board line 5") }
+        assert rejected
+    }
+}
