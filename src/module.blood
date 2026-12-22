@@ -53,6 +53,10 @@ fn fixup_kind(name: str) -> u64 {
 }
 
 fn emit_instruction(mut section: Section, stmt: Line, n: u64) fails { Invalid } {
+    if stmt.name == "la" || stmt.name == "lla" || stmt.name == "call" || stmt.name == "tail" {
+        emit_pair(mut section,stmt,n)?
+        return
+    }
     if stmt.name == "li" { load_immediate(mut section,stmt)?; return }
     let line = alias(stmt)?
     let kind = fixup_kind(line.name)

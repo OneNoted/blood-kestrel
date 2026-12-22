@@ -79,6 +79,7 @@ pub fn symbol_map(source: str, base: u64) -> str fails { Invalid } {
     for i in 0..m.sections.len() {
         let section = m.sections[i]
         for label in section.labels {
+            if label.name.starts_with(".L@") { continue }
             let at = starts[i]+label.offset
             let scope = if is_global(m,label.name) { "global" } else { "local" }
             text.push("${hex(at)} ${section.name} $scope ${label.name}\n")

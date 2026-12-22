@@ -1,0 +1,17 @@
+namespace kestrel
+
+test "load address carries into AUIPC and resolves lower half relative to anchor" {
+    let src = "la a0,item\n.data\n.space 2040\nitem: .word 123"
+    let bytes = assemble_at(src,0x80000000)?
+    assert read32(bytes,0)? == encode("auipc a0,1")?
+    assert read32(bytes,4)? == encode("addi a0,a0,-2048")?
+    assert !symbol_map(src,0)?.contains("@")
+}
+
+test "tail and explicit link register calls point backwards" {
+    let bytes = assemble("func: ret\ncall t0,func\ntail func")?
+    assert read32(bytes,4)? == encode("auipc t0,0")?
+    assert read32(bytes,8)? == encode("jalr t0,-4(t0)")?
+    assert read32(bytes,12)? == encode("auipc t1,0")?
+    assert read32(bytes,16)? == encode("jalr zero,-12(t1)")?
+}

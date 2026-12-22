@@ -1,0 +1,49 @@
+namespace kestrel
+
+fn emit_pair(mut section: Section, line: Line, n: u64) fails { Invalid } {
+    let load = line.name == "la" || line.name == "lla"
+    let tail = line.name == "tail"
+    if load { arity(line,2)? }
+    else if tail || line.args.len() != 2 { arity(line,1)? }
+    let rd: u64 = if tail { 0 } else { 1 }
+    if line.args.len() == 2 { rd = reg(line.args[0])? }
+    if !tail && rd == 0 { fail Invalid { why: "AUIPC pair requires a nonzero destination" } }
+    let temp = if tail { 6u64 } else { rd }
+    let at = section.data.len()
+    let kind = if load { 23u64 } else { 19u64 }
+    let fix = symbolic(line.args[line.args.len()-1],kind,n,at)?
+    section.fixups.push(move fix)
+    emit32(mut section.data,(temp << 7) | 0x17)
+    if load {
+        let anchor = ".L@pc$at"
+        section.labels.push(Label { name: anchor.clone(), line: n, offset: at })
+        section.fixups.push(Fixup { target: anchor, line: n, offset: at+4, kind: 24 })
+        emit32(mut section.data,(rd << 7) | (temp << 15) | 0x13)
+    } else {
+        emit32(mut section.data,(rd << 7) | (temp << 15) | 0x67)
+    }
+}
+
+fn wrap32(value: i64) -> u64 {
+    ((value+8589934592)%4294967296).to_u64()
+}
+
+fn upper_patch(mut data: Vec<u8>, at: u64, value: u64) fails { Invalid } {
+    let word = read32(data,at)?
+    patch32(mut data,at,(word & 4095) | (hi20(value) << 12))?
+}
+
+fn lower_patch(mut data: Vec<u8>, at: u64, value: u64) fails { Invalid } {
+    let word = read32(data,at)?
+    patch32(mut data,at,(word & 0xfffff) | ((value & 4095) << 20))?
+}
+
+fn pair_value(m: Module, starts: Vec<u64>, section: Section, base: u64, anchor: u64) -> u64 fails { Invalid } {
+    for fix in section.fixups {
+        if fix.kind == 23 && base+fix.offset == anchor {
+            let target = symbol_address(m,starts,fix.target)?
+            return wrap32(target.to_i64()+fix.addend-anchor.to_i64())
+        }
+    }
+    fail Invalid { why: "missing AUIPC relocation at ${hex(anchor)}" }
+}

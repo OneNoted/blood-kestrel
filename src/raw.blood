@@ -15,6 +15,11 @@ fn apply_fixup(mut out: Vec<u8>, at: u64, pc: u64, target: u64, fix: Fixup) fail
         return
     }
     let delta = address-pc.to_i64()
+    if fix.kind == 19 || fix.kind == 23 {
+        upper_patch(mut out,at,wrap32(delta))?
+        if fix.kind == 19 { lower_patch(mut out,at+4,wrap32(delta))? }
+        return
+    }
     let patch = if fix.kind == 16 { branch_bits(delta)? } else { jump_bits(delta)? }
     let word = read32(out,at)?
     patch32(mut out,at,word | patch)?
@@ -32,7 +37,10 @@ pub fn assemble_at(source: str, base: u64) -> Vec<u8> fails { Invalid } {
             try {
                 let target = symbol_address(m,starts,fix.target)?
                 let pc = starts[i]+fix.offset
-                apply_fixup(mut out,pc-base,pc,target,fix)?
+                if fix.kind == 24 {
+                    let value = pair_value(m,starts,section,starts[i],target)?
+                    lower_patch(mut out,pc-base,value)?
+                } else { apply_fixup(mut out,pc-base,pc,target,fix)? }
             } catch { Invalid { why } => fail Invalid { why: "line ${fix.line}: $why" } }
         }
     }
