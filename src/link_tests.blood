@@ -47,3 +47,29 @@ test "undefined weak symbols resolve to zero while strong symbols fail" {
     } catch { Invalid { why } => why }
     assert message == "strong.o: .text+0: undefined symbol 'ext'"
 }
+
+test "linked ELF separates executable, writable and zero initialized storage" {
+    let input = input_object("device.o",".global boot\nboot: ret\n.data\n.word boot\n.bss\n.balign 16\n.zero 32")?
+    let bytes = link_executable([input],0x1000,"boot")?
+    let elf = read_elf(bytes)?
+    assert elf.kind == 2 && elf.entry == 4096
+    assert read16(bytes,44)? == 3
+    assert read32(bytes,52+24)? == 5
+    assert read32(bytes,84+24)? == 6
+    assert read32(bytes,116+16)? == 0
+    assert read32(bytes,116+20)? == 32
+    assert read32(bytes,116+8)? == 0x1010
+    assert read32(bytes,elf.sections[3].offset)? == 4096
+    assert elf.symbols[1].value == 4096
+}
+
+test "entry must be globally visible code" {
+    let input = input_object("a.o","boot: ret\n.data\n.global value\nvalue: .word 0")?
+    for entry in ["boot","value","absent"] {
+        let failed = try {
+            let _ = link_executable([input],0x2000,entry)?
+            false
+        } catch { Invalid { why } => why.contains("entry") }
+        assert failed
+    }
+}

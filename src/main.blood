@@ -1,19 +1,27 @@
 namespace kestrel
 
-const USAGE: str = "usage: kestrel link-bin BASE OUTPUT.bin INPUT.o ...\n       kestrel link-map BASE INPUT.o ...\n       kestrel inspect INPUT.elf\n       kestrel obj INPUT.s OUTPUT.o\n       kestrel asm INPUT.s OUTPUT.bin [BASE]\n       kestrel map INPUT.s [BASE]\n       kestrel dis INPUT.bin\n       kestrel encode 'INSTRUCTION'\n       kestrel decode WORD"
+const USAGE: str = "usage: kestrel link BASE ENTRY OUTPUT.elf INPUT.o ...\n       kestrel link-bin BASE OUTPUT.bin INPUT.o ...\n       kestrel link-map BASE INPUT.o ...\n       kestrel inspect INPUT.elf\n       kestrel obj INPUT.s OUTPUT.o\n       kestrel asm INPUT.s OUTPUT.bin [BASE]\n       kestrel map INPUT.s [BASE]\n       kestrel dis INPUT.bin\n       kestrel encode 'INSTRUCTION'\n       kestrel decode WORD"
 
 pub fn main() -> u8 {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.os.Libc } {
         let args = std.os.args()
         if args.len() == 1 && args[0] == "--help" { std.sys.Stdio.println(USAGE); return 0 }
         try {
-            if (args.len() >= 3 && args[0] == "link-map") || (args.len() >= 4 && args[0] == "link-bin") {
-                let begin = if args[0] == "link-map" { 2u64 } else { 3u64 }
+            let mapping = args.len() >= 3 && args[0] == "link-map"
+            let binary = args.len() >= 4 && args[0] == "link-bin"
+            let executable = args.len() >= 5 && args[0] == "link"
+            if mapping || binary || executable {
+                let begin = if mapping { 2u64 } else if binary { 3u64 } else { 4u64 }
                 let inputs: Vec<Input> = []
                 for i in begin..args.len() {
                     inputs.push(Input { path: args[i].clone(), bytes: std.sys.Fs.read(args[i])? })
                 }
-                if args[0] == "link-bin" {
+                if executable {
+                    let image = link_executable(inputs,unsigned(args[1])?,args[2])?
+                    std.sys.Fs.write(args[3],image)?
+                    return 0
+                }
+                if binary {
                     let image = link_binary(inputs,unsigned(args[1])?)?
                     std.sys.Fs.write(args[2],image)?
                     return 0
