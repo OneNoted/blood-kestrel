@@ -18,7 +18,7 @@ test "Atomic address, operation and width errors are rejected" {
         let rejected = try { let _ = encode(s)?; false } catch { Invalid { why } => why != "" }
         assert rejected
     }
-    for word in [0x1415a52fu64,0x1405b52fu64,0x2800202fu64] {
+    for word in [0x1415a52fu64,0x1405b52fu64,0x3000202fu64] {
         let rejected = try { let _ = disassemble(word)?; false } catch { Invalid { why } => why != "" }
         assert rejected
     }

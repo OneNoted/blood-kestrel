@@ -1,0 +1,39 @@
+namespace kestrel
+
+test "CAS encodes all supported widths and rejects odd register pairs" {
+    assert encode("amocas.w.aqrl a0,a1,(a2)")? == 0x2eb6252f
+    assert encode("amocas.d a0,a2,(a4)")? == 0x28c7352f
+    assert disassemble(0x28b6052f)? == "amocas.b x10, x11, (x12)"
+    assert disassemble(0x28b6152f)? == "amocas.h x10, x11, (x12)"
+    for text in ["amocas.d a1,a2,(a4)","amocas.d a0,a3,(a4)","amocas.q a0,a2,(a4)"] {
+        let failed = try { let _ = encode(text)?; false } catch { Invalid { why } => why != "" }
+        assert failed
+    }
+}
+
+test "Narrow compare exchanges sign extend the loaded value and compare low bits" {
+    let d = debugger(firmware("la t0,item\nli a0,255\nli a1,3\namocas.b a0,a1,(t0)\namocas.h a2,a1,(t0)\nebreak\n.data\nitem: .word 0xaaaa80ff")?)?
+    let log = debug_script(mut d,"profile on\nwatch w,item,4\ncontinue\nexpect a0,-1\ncontinue\nexpect stop,ebreak\nexpect a2,0xffff8003\nexpect word,item,0xaaaa8003\nprofile")?
+    assert log.contains("reads=2 writes=1")
+}
+
+test "Doubleword compare exchanges preserve both halves and report the full transaction" {
+    let src = "la a4,item\nli a0,7\nli a1,-1\nli a2,42\nli a3,21\namocas.d a0,a2,(a4)\namocas.d a0,zero,(a4)\nebreak\n.data\n.balign 8\nitem: .word 7,-1"
+    let d = debugger(firmware(src)?)?
+    let text = debug_script(mut d,"watch rw,item+7,1\ncontinue\nexpect a1,-1\ncontinue\nexpect a0,42\nexpect a1,21\ntrace 2\nexpect word,item,42\nexpect word,item+4,21")?
+    assert text.contains("old=0xffffffff00000007 value=0x000000150000002a")
+    assert text.contains("x11=0x00000015")
+}
+
+test "A zero register pair ignores x1 on both comparison and replacement" {
+    let src = "la a4,item\nli ra,99\nli a2,1\nli a3,2\namocas.d zero,a2,(a4)\namocas.d a2,zero,(a4)\nebreak\n.data\n.balign 8\nitem: .word 0,0"
+    let d = debugger(firmware(src)?)?
+    let _ = debug_script(mut d,"continue\nexpect a2,1\nexpect a3,2\nexpect word,item,0\nexpect word,item+4,0\nexpect ra,99")?
+}
+
+test "Doubleword access crossing a segment does not modify either register" {
+    let cpu = boot(firmware("la a4,item\nli a0,7\nli a1,8\namocas.d a0,a2,(a4)\nebreak\n.data\n.balign 8\nitem: .word 7")?)?
+    let stop = run_until(mut cpu,10)
+    assert stop.cause == 7 && cpu.regs[10] == 7 && cpu.regs[11] == 8 && cpu.access.size == 0
+    assert read_data(cpu.mem,cpu.regs[14],4)? == 7
+}

@@ -47,9 +47,9 @@ fn matches_watch(d: Debugger) -> bool {
 }
 
 fn transfer_description(tx: Transfer) -> str {
-    if tx.atomic { return "atomic ${hex(tx.address)} size=${tx.size} old=${hex(tx.old)} value=${hex(tx.value)}" }
+    if tx.atomic { return "atomic ${hex(tx.address)} size=${tx.size} old=${transfer_value(tx.old,tx.size)} value=${transfer_value(tx.value,tx.size)}" }
     let op = if tx.write { "write" } else { "read" }
-    "$op ${hex(tx.address)} size=${tx.size} value=${hex(tx.value)}"
+    "$op ${hex(tx.address)} size=${tx.size} value=${transfer_value(tx.value,tx.size)}"
 }
 fn reservation_command(d: Debugger, line: Line) -> str fails { Invalid } {
     let current = d.cpu.reservation

@@ -9,6 +9,7 @@ struct Event {
     raw: u64 = 0
     rd: u64 = 0
     value: u64 = 0
+    high: u64 = 0
     cause: u64 = 0
     retired: bool
     idle: bool = false
@@ -20,6 +21,7 @@ fn remember(mut d: Debugger, pc: u64, retired: bool) {
         event.raw = d.cpu.last.raw
         event.rd = d.cpu.last_rd
         event.value = register(d.cpu,event.rd)
+        if event.access.size == 8 && event.rd != 0 { event.high = register(d.cpu,event.rd+1) }
     } else {
         event.idle = d.cpu.control.waiting
         event.cause = d.cpu.control.cause
@@ -39,6 +41,7 @@ fn describe_event(d: Debugger, event: Event) -> str {
                catch { Invalid { why } => hex(event.raw) }
     head.push("$text -> ${hex(event.next)}")
     if event.rd != 0 { head.push(" x${event.rd}=${hex(event.value)}") }
+    if event.access.size == 8 && event.rd != 0 { head.push(" x${event.rd+1}=${hex(event.high)}") }
     if event.access.size != 0 { head.push(" ${transfer_description(event.access)}") }
     head
 }

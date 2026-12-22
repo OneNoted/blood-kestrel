@@ -8,7 +8,7 @@ pub struct Fault {
 
 fn locate(mem: Memory, address: u64, size: u64, permission: u64) -> u64 fails { Fault } {
     let alignment: u64 = if permission == 1 { 0 } else if permission == 4 { 4 } else { 6 }
-    if size != 1 && size != 2 && size != 4 {
+    if size != 1 && size != 2 && size != 4 && size != 8 {
         fail Fault { cause: alignment+1, value: address, why: "unsupported access width" }
     }
     if address%size != 0 { fail Fault { cause: alignment, value: address, why: "misaligned access" } }

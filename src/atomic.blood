@@ -23,11 +23,10 @@ fn atomic_register(mut cpu: Machine, word: u64, address: u64, value: u64) -> u64
     }
     if op == 3 { return conditional_word(mut cpu,address,value)? }
     let size = 1u64 << code
+    if op == 5 { return compare_swap(mut cpu,word,address,size)? }
     let width = 8*size
     let mask = (1u64 << width)-1
-    let _ = locate(cpu.mem,address,size,2)?
-    let old = try { read_data(cpu.mem,address,size)? }
-              catch { Fault { cause, value, why } => fail Fault { cause: 7, value: address, why: why } }
+    let old = atomic_read(cpu.mem,address,size)?
     let updated = atomic_result(word,old,value & mask,width)? & mask
     write_data(mut cpu.mem,address,size,updated)?
     invalidate_reservation(mut cpu,address,size)

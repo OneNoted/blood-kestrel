@@ -1,0 +1,44 @@
+namespace kestrel
+
+fn cas_operand(cpu: Machine, index: u64, size: u64) -> u64 {
+    if index == 0 { return 0 }
+    let low = register(cpu,index)
+    if size == 8 { return low | (register(cpu,index+1) << 32) }
+    low & ((1u64 << (size*8))-1)
+}
+
+fn atomic_read(mem: Memory, address: u64, size: u64) -> u64 fails { Fault } {
+    let _ = locate(mem,address,size,2)?
+    try { read_data(mem,address,size)? }
+    catch { Fault { cause, value, why } => fail Fault { cause: 7, value: address, why: why } }
+}
+
+fn compare_swap(mut cpu: Machine, word: u64, address: u64, size: u64) -> u64 fails { Fault } {
+    let rd = (word >> 7) & 31
+    let src = (word >> 20) & 31
+    if size == 8 && ((rd | src) & 1) != 0 { fail illegal(word) }
+    let expected = cas_operand(cpu,rd,size)
+    let replacement = cas_operand(cpu,src,size)
+    let old = atomic_read(cpu.mem,address,size)?
+    let success = old == expected
+    if success {
+        write_data(mut cpu.mem,address,size,replacement)?
+        invalidate_reservation(mut cpu,address,size)
+    }
+    cpu.access = Transfer {
+        pc: cpu.pc, address: address, size: size
+        atomic: success, old: old, write: success
+        value: if success { replacement } else { old }
+    }
+    if size == 8 {
+        if rd != 0 { cpu.regs[rd+1] = old >> 32 }
+        return old & 0xffffffff
+    }
+    wrap32(sign(old,size*8))
+}
+
+fn transfer_value(value: u64, size: u64) -> str {
+    if size != 8 { return hex(value) }
+    let low = hex(value)
+    "${hex(value >> 32)}${low[2..10]}"
+}

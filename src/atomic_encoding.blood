@@ -6,6 +6,7 @@ fn atomic_stem(op: u64) -> str {
     if op == 2 { return "lr" }
     if op == 3 { return "sc" }
     if op == 4 { return "amoxor" }
+    if op == 5 { return "amocas" }
     if op == 8 { return "amoor" }
     if op == 12 { return "amoand" }
     if op == 16 { return "amomin" }
@@ -16,10 +17,10 @@ fn atomic_stem(op: u64) -> str {
 }
 
 fn atomic_name(op: u64, width: u64) -> str {
-    if width > 2 || ((op == 2 || op == 3) && width != 2) { return "" }
+    if width > 3 || (width == 3 && op != 5) || ((op == 2 || op == 3) && width != 2) { return "" }
     let stem = atomic_stem(op)
     if stem == "" { return "" }
-    let sizes = [".b",".h",".w"]
+    let sizes = [".b",".h",".w",".d"]
     "$stem${sizes[width]}"
 }
 
@@ -32,6 +33,7 @@ fn atomic_word(line: Line) -> u64 fails { Invalid } {
     let width: u64 = 2
     if name.ends_with(".b") { width = 0 }
     if name.ends_with(".h") { width = 1 }
+    if name.ends_with(".d") { width = 3 }
     for op in 0..32 {
         if atomic_name(op,width) != name { continue }
         let count = if op == 2 { 2u64 } else { 3u64 }
@@ -40,6 +42,7 @@ fn atomic_word(line: Line) -> u64 fails { Invalid } {
         if address.offset != 0 { fail Invalid { why: "atomic address must have zero offset" } }
         let rd = reg(line.args[0])?
         let rs2 = if op == 2 { 0u64 } else { reg(line.args[1])? }
+        if width == 3 && ((rd | rs2) & 1) != 0 { fail Invalid { why: "amocas.d requires even register pairs" } }
         return 0x2f | (width << 12) | (rd << 7) | (address.base << 15) | (rs2 << 20) | (order << 25) | (op << 27)
     }
     fail Invalid { why: "unknown RV32 atomic instruction '${line.name}'" }
@@ -56,6 +59,9 @@ fn atomic_text(word: u64) -> str fails { Invalid } {
     name.push(suffix[(word >> 25) & 3])
     let rd = (word >> 7) & 31
     let base = (word >> 15) & 31
+    if ((word >> 12) & 7) == 3 && ((rd | rs2) & 1) != 0 {
+        fail Invalid { why: "invalid amocas.d register pair" }
+    }
     if op == 2 { return "$name x$rd, (x$base)" }
     "$name x$rd, x$rs2, (x$base)"
 }
