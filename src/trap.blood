@@ -21,6 +21,7 @@ fn tick(mut c: Control) {
 }
 
 pub fn cycle(mut cpu: Machine) fails { Fault } {
+    cpu.access.size = 0
     if service_interrupt(mut cpu)? { return }
     try { step(mut cpu)? }
     catch {

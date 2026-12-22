@@ -1,6 +1,7 @@
 namespace kestrel
 
 pub struct Machine {
+    access: Transfer = Transfer {}
     control: Control = Control {}
     uart: Serial = Serial {}
     serial: Vec<u8> = []
@@ -22,6 +23,7 @@ fn register(cpu: Machine, index: u64) -> u64 {
 }
 
 pub fn step(mut cpu: Machine) fails { Fault } {
+    cpu.access.size = 0
     let instruction = fetch_instruction(cpu.mem,cpu.pc)?
     let word = instruction.word
     let opcode = word & 127

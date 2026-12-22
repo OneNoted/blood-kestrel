@@ -66,6 +66,9 @@ fn advance_debugger(mut d: Debugger, limit: u64, destination: u64, stepping: boo
             },
         }
         d.ticks += 1
+        if matches_watch(d) {
+            return paused(d,"watch ${transfer_description(d.cpu.access)} from ${identify(d,d.cpu.access.pc)}")
+        }
     }
     paused(d,if stepping { "step" } else { "tick limit" })
 }

@@ -49,3 +49,27 @@ test "tick bounds account for wait states independently of retired instructions"
     let msg = command(mut d,"continue 12")?
     assert msg.contains("tick limit") && msg.contains("retired=1 ticks=12")
 }
+test "partial overlap of a watched range stops after a successful write" {
+    let d = debugger(firmware("la t0,item\nli t1,-1\nsw t1,0(t0)\nlb zero,1(t0)\nebreak\n.data\nitem: .word 0")?)?
+    let _ = command(mut d,"watch rw,item+1,1")?
+    assert command(mut d,"continue")?.contains("size=4 value=0xffffffff")
+    assert command(mut d,"words item")?.contains("0xffffffff")
+    assert command(mut d,"continue")?.contains("size=1 value=0x000000ff")
+    assert command(mut d,"continue")?.starts_with("ebreak")
+}
+
+test "watching UART distinguishes read and write and reports truncated bus data" {
+    let d = debugger(firmware("li a0,0x10000000\nlb a1,0(a0)\nsb a1,0(a0)\nebreak")?)?
+    receive(mut d.cpu,[0xff])?
+    let _ = command(mut d,"watch w,0x10000000,1")?
+    assert command(mut d,"continue")?.contains("write 0x10000000 size=1 value=0x000000ff")
+    assert d.cpu.serial.len() == 1 && d.cpu.regs[11] == 0xffffffff
+    let _ = command(mut d,"unwatch")?
+    assert d.watches.len() == 0
+}
+
+test "unmapped loads bypass watchpoints" {
+    let d = debugger(firmware("lw a1,0(zero)")?)?
+    let _ = command(mut d,"watch r,0,4")?
+    assert command(mut d,"continue")?.contains("cause=5")
+}

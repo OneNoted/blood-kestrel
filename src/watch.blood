@@ -1,0 +1,50 @@
+namespace kestrel
+
+@derive(Copy)
+struct Transfer {
+    pc: u64 = 0
+    address: u64 = 0
+    size: u64 = 0
+    value: u64 = 0
+    write: bool = false
+}
+
+@derive(Copy)
+struct Watch {
+    start: u64
+    end: u64
+    reads: bool
+    writes: bool
+}
+
+fn watch_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
+    if line.name == "unwatch" {
+        arity(line,0)?
+        d.watches = []
+        return "cleared all watchpoints"
+    }
+    arity(line,3)?
+    let mode = line.args[0]
+    if mode != "r" && mode != "w" && mode != "rw" { fail Invalid { why: "expected watch mode r, w or rw" } }
+    let start = debug_address(d,line.args[1])?
+    let count = unsigned(line.args[2])?
+    if count == 0 || start+count > 4294967296 { fail Invalid { why: "invalid watch range" } }
+    d.watches.push(Watch { start: start, end: start+count, reads: mode != "w", writes: mode != "r" })
+    "watch $mode ${identify(d,start)} size=$count"
+}
+
+fn matches_watch(d: Debugger) -> bool {
+    let tx = d.cpu.access
+    if tx.size == 0 { return false }
+    for watch in d.watches {
+        if tx.write && !watch.writes { continue }
+        if !tx.write && !watch.reads { continue }
+        if tx.address+tx.size > watch.start && tx.address < watch.end { return true }
+    }
+    false
+}
+
+fn transfer_description(tx: Transfer) -> str {
+    let op = if tx.write { "write" } else { "read" }
+    "$op ${hex(tx.address)} size=${tx.size} value=${hex(tx.value)}"
+}
