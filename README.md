@@ -54,3 +54,7 @@ The layout check also uses ld.lld and llvm-nm. Disassemble only instruction stre
 ## Linking
 
 The [static linker guide](docs/releases/v0.4.0.md) builds the same example with Kestrel and shows how to inspect ELF symbols, preview placement and choose between executable ELF and flat output. Run `mise run linker` for direct comparisons with LLD.
+
+## Machine interrupts
+
+Run `mise run pulse` to echo serial input and drive a timer in machine mode. See the [interrupt guide](docs/releases/v0.6.0.md) for addresses and trap behavior. `mise run interrupts` checks UART, software and timer events in both Clang and Kestrel builds.

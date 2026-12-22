@@ -34,3 +34,14 @@ run = "python tools/hello.py"
 
 [tasks.simulator]
 run = "python tools/simulator.py"
+
+[tasks.interrupts]
+run = "python tools/interrupts.py"
+
+[tasks.pulse]
+run = """
+mkdir -p build
+transfusion run -- obj examples/pulse/main.s build/pulse.o
+transfusion run -- link 0x80000000 _start build/pulse.elf build/pulse.o
+transfusion run -- run build/pulse.elf 800 examples/pulse/message.bin
+"""
