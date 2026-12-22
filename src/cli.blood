@@ -6,6 +6,11 @@ fn assembly_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Inva
         if source != "" { std.sys.Stdio.println(source.trim()) }
         return
     }
+    if args[0] == "lines" {
+        let listing = line_listing(std.sys.Fs.read(args[1])?)?
+        std.sys.Stdio.println(listing.trim())
+        return
+    }
     if args[0] == "segments" {
         std.sys.Stdio.println(segments(std.sys.Fs.read(args[1])?)?)
         return

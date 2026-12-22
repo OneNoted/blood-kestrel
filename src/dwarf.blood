@@ -1,0 +1,128 @@
+namespace kestrel
+
+@derive(Copy)
+struct Location {
+    address: u64 = 0
+    file: u64 = 1
+    line: i64 = 1
+    column: u64 = 0
+    statement: bool
+}
+
+@derive(Copy)
+struct LineRange {
+    first: Location
+    end: u64
+}
+
+struct SourceMap {
+    paths: Vec<str> = []
+    ranges: Vec<LineRange> = []
+}
+
+fn advance_pc(mut state: Location, size: u64) fails { Invalid } {
+    if size > 4294967295-state.address { fail Invalid { why: "line address exceeds RV32" } }
+    state.address += size
+}
+
+fn line_op(mut state: Location, header: LineHeader, bytes: Vec<u8>, mut c: Cursor, op: u64) -> bool fails { Invalid } {
+    if op >= header.special {
+        let v = op-header.special
+        advance_pc(mut state,header.step*(v/header.range))?
+        state.line += header.base+(v%header.range).to_i64()
+        return true
+    }
+    if op == 1 { return true }
+    if op == 2 { advance_pc(mut state,header.step*uleb(bytes,mut c)?)? }
+    else if op == 3 { state.line += sleb(bytes,mut c)? }
+    else if op == 4 { state.file = uleb(bytes,mut c)? }
+    else if op == 5 { state.column = uleb(bytes,mut c)? }
+    else if op == 6 { state.statement = !state.statement }
+    else if op == 8 { advance_pc(mut state,header.step*((255-header.special)/header.range))? }
+    else if op == 9 { advance_pc(mut state,dwarf_uint(bytes,mut c,2)?)? }
+    else {
+        for i in 0..header.lengths[op] { let _ = uleb(bytes,mut c)? }
+    }
+    false
+}
+
+fn extended_line(mut state: Location, mut header: LineHeader, bytes: Vec<u8>, mut c: Cursor) -> bool fails { Invalid } {
+    let len = uleb(bytes,mut c)?
+    let start = take(mut c,len)?
+    let args = Cursor { pos: start, end: start+len }
+    let op = dwarf_uint(bytes,mut args,1)?
+    if op == 2 { state.address = dwarf_uint(bytes,mut args,4)? }
+    else if op == 3 {
+        if header.version >= 5 || header.files.len() >= 65536 || !legacy_file(mut header,bytes,mut args)? {
+            fail Invalid { why: "invalid DW_LNE_define_file" }
+        }
+    }
+    else if op != 1 { return false }
+    if args.pos != args.end { fail Invalid { why: "bad extended line instruction length" } }
+    op == 1
+}
+
+fn interpret_lines(mut map: SourceMap, bytes: Vec<u8>, mut unit: Cursor) fails { Invalid } {
+    let header = line_header(bytes,mut unit)?
+    let state = Location { statement: header.statement }
+    let previous = state
+    let pending = false
+    while unit.pos < unit.end {
+        let op = dwarf_uint(bytes,mut unit,1)?
+        if op == 0 {
+            if !extended_line(mut state,mut header,bytes,mut unit)? { continue }
+        } else if !line_op(mut state,header,bytes,mut unit,op)? { continue }
+        if pending {
+            if previous.address > state.address { fail Invalid { why: "line sequence runs backwards" } }
+            if previous.address < state.address {
+                if map.ranges.len() >= 262144 { fail Invalid { why: "too many line records" } }
+                map.ranges.push(LineRange { first: previous, end: state.address })
+            }
+        }
+        pending = op != 0
+        if pending {
+            if state.file >= header.files.len() || header.files[state.file] == "" { fail Invalid { why: "invalid source file index" } }
+            if state.line < 0 || state.line > 4294967295 { fail Invalid { why: "invalid source line" } }
+            previous = state
+            previous.file += map.paths.len()
+        } else {
+            state = Location { statement: header.statement }
+        }
+    }
+    if pending { fail Invalid { why: "line sequence missing DW_LNE_end_sequence" } }
+    if map.paths.len()+header.files.len() > 65536 { fail Invalid { why: "too many source paths" } }
+    for file in header.files { map.paths.push(file.clone()) }
+}
+
+fn read_lines(bytes: Vec<u8>, elf: Elf) -> SourceMap fails { Invalid } {
+    if elf.kind != 2 { fail Invalid { why: "line lookup requires an executable" } }
+    let map = SourceMap {}
+    for h in elf.sections {
+        if h.name != ".debug_line" { continue }
+        if h.kind != 1 || (h.flags & 2048) != 0 { fail Invalid { why: "expected uncompressed .debug_line" } }
+        let c = Cursor { pos: h.offset, end: h.offset+h.size }
+        while c.pos < c.end {
+            let size = dwarf_uint(bytes,mut c,4)?
+            let start = take(mut c,size)?
+            let unit = Cursor { pos: start, end: start+size }
+            interpret_lines(mut map,bytes,mut unit)?
+        }
+    }
+    map
+}
+
+fn location_name(map: SourceMap, entry: Location) -> str {
+    "${map.paths[entry.file]}:${entry.line}:${entry.column}"
+}
+
+fn line_listing(bytes: Vec<u8>) -> str fails { Invalid } {
+    let map = read_lines(bytes,read_elf(bytes)?)?
+    if map.ranges.len() == 0 { fail Invalid { why: "no source lines" } }
+    let text = ""
+    for item in map.ranges {
+        let flag = if item.first.statement { "S" } else { "-" }
+        text.push("${hex(item.first.address)} ${hex(item.end)} $flag ${location_name(map,item.first)}\n")
+        if text.len() > 16777216 { fail Invalid { why: "line listing exceeds 16 MiB" } }
+    }
+    text
+}

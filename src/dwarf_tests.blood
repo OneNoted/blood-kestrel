@@ -29,3 +29,35 @@ test "DWARF 4 header resolves file paths and bounds local tables" {
         assert failed
     }
 }
+fn sample_lines(program: Vec<u8>) -> SourceMap fails { Invalid } {
+    let bytes = sample_header()?
+    for b in program { bytes.push(b) }
+    let unit = Cursor { end: bytes.len() }
+    let map = SourceMap {}
+    interpret_lines(mut map,bytes,mut unit)?
+    map
+}
+
+test "Line program maps statements to half-open intervals with duplicate rows" {
+    let map = sample_lines([0,5,2,16,0,0,0,1,3,7,5,4,1,6,47,9,3,0,0,1,1])?
+    assert map.ranges.len() == 2
+    let a = map.ranges[0]
+    assert a.first.address == 16 && a.end == 18 && a.first.statement
+    assert location_name(map,a.first) == "src/app.c:8:4"
+    let b = map.ranges[1]
+    assert !b.first.statement && b.first.line == 9 && b.end == 21
+}
+
+test "Line interpreter resets after each sequence and skips unknown extended operations" {
+    let map = sample_lines([3,5,1,2,20,0,1,1,0,2,77,32,1,8,0,1,1])?
+    assert map.ranges[0].first.line == 6 && map.ranges[1].first.line == 1
+    assert map.ranges[1].first.address == 0 && map.ranges[1].end == 17
+}
+
+test "Invalid DWARF state transitions and truncated programs fail cleanly" {
+    let bad: Vec<Vec<u8>> = [[0,0],[4,2,1],[1],[2,128],[3,126,1],[0,2,2,4],[2,4,1,0,5,2,0,0,0,0,1]]
+    for program in bad {
+        let failed = try { let _ = sample_lines(program)?; false } catch { Invalid { why } => why != "" }
+        assert failed
+    }
+}

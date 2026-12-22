@@ -23,6 +23,7 @@ fn commands() -> Vec<Command> {
         cli("Assembly","obj","INPUT.s OUTPUT.o",2,2),
         cli("Assembly","inspect","INPUT.elf",1,1),
         cli("Assembly","segments","INPUT.elf",1,1),
+        cli("Assembly","lines","INPUT.elf",1,1),
         cli("Archives","ar","OUTPUT.a INPUT.o ...",2,0),
         cli("Archives","ar-list","INPUT.a",1,1),
         cli("Archives","ar-get","INPUT.a MEMBER OUTPUT.o",3,3),
