@@ -1,0 +1,37 @@
+namespace kestrel
+
+fn hex_nibble(c: u8) -> u64 fails { Invalid } {
+    if c >= '0' && c <= '9' { return (c-'0').to_u64() }
+    if c >= 'a' && c <= 'f' { return (c-'a'+10).to_u64() }
+    if c >= 'A' && c <= 'F' { return (c-'A'+10).to_u64() }
+    fail Invalid { why: "expected a hexadecimal digit" }
+}
+
+fn record_bytes(line: str, prefix: u64, residue: u64) -> Vec<u8> fails { Invalid } {
+    if line.len() <= prefix || line.len() > 521 || (line.len()-prefix)%2 != 0 {
+        fail Invalid { why: "invalid record length" }
+    }
+    let bytes: Vec<u8> = []
+    let total: u64 = 0
+    let pos = prefix
+    while pos < line.len() {
+        let v = (hex_nibble(line.byte(pos))? << 4) | hex_nibble(line.byte(pos+1))?
+        bytes.push(v.to_u8())
+        total += v
+        pos += 2
+    }
+    if total%256 != residue { fail Invalid { why: "record checksum mismatch" } }
+    bytes
+}
+
+fn big_endian(bytes: Vec<u8>, at: u64, size: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..size { n = (n << 8) | bytes[at+i].to_u64() }
+    n
+}
+
+fn set_start(mut image: Firmware, value: u64) fails { Invalid } {
+    if image.has_entry { fail Invalid { why: "duplicate start address" } }
+    image.has_entry = true
+    image.entry = value
+}
