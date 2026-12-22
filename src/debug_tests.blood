@@ -100,3 +100,19 @@ test "trap frame ends on mret even when a handler changes mepc" {
     assert command(mut d,"finish")?.contains("0x80000010")
     assert d.stack.len() == 0
 }
+test "profiling orders hot PCs by frequency then address and distinguishes compact instructions" {
+    let source = "c.li a0,5\nagain: c.addi a0,-1\nc.bnez a0,again\nnop\nebreak"
+    let d = debugger(firmware(source)?)?
+    let text = debug_script(mut d,"profile on\ncontinue\nprofile 2")?
+    assert text.contains("profile retired=12 compact=11")
+    assert text.contains("sites=4 untracked=0\n5  0x80000002 <again>\n5  0x80000004\n")
+    let _ = command(mut d,"profile reset")?
+    assert d.profile.sites.len() == 0 && d.cpu.retired == 12 && d.profile.enabled
+}
+
+test "profile windows distinguish handler entry and idle from retired loads and stores" {
+    let source = "la a0,handler\ncsrw mtvec,a0\necall\nhandler: la a1,data\nlw a0,0(a1)\nsw a0,0(a1)\nwfi\n.data\ndata: .word 2"
+    let d = debugger(firmware(source)?)?
+    let text = debug_script(mut d,"step 3\nprofile on\nstep 10\nprofile off\nstep 2\nprofile")?
+    assert text.contains("retired=5 compact=0 traps=1 idle=4 reads=1 writes=1 sites=5")
+}

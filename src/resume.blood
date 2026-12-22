@@ -74,6 +74,7 @@ fn advance_debugger(mut d: Debugger, limit: u64, destination: u64, mode: str) ->
         }
         d.ticks += 1
         trace_frames(mut d,pc,d.cpu.retired != before)
+        if d.profile.enabled { sample(mut d.profile,d.cpu,pc,d.cpu.retired != before) }
         if matches_watch(d) {
             return paused(d,"watch ${transfer_description(d.cpu.access)} from ${identify(d,d.cpu.access.pc)}")
         }
