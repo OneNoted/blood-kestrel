@@ -1,0 +1,24 @@
+namespace kestrel
+
+fn integer(s: str) -> i64 fails { Invalid } {
+    if s.starts_with("-") { return -unsigned(s[1..s.len()])?.to_i64() }
+    if s.starts_with("+") { return unsigned(s[1..s.len()])?.to_i64() }
+    unsigned(s)?.to_i64()
+}
+
+fn bounded(n: i64, low: i64, high: i64) -> i64 fails { Invalid } {
+    if n < low || n > high { fail Invalid { why: "immediate $n outside $low..$high" } }
+    n
+}
+
+fn bits(n: i64, width: u64) -> u64 {
+    let modulus = 1u64 << width
+    if n < 0 { return (n+modulus.to_i64()).to_u64() }
+    n.to_u64()
+}
+
+fn sign(v: u64, width: u64) -> i64 {
+    let modulus = 1u64 << width
+    if v >= modulus/2 { return v.to_i64()-modulus.to_i64() }
+    v.to_i64()
+}

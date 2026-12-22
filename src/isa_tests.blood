@@ -32,3 +32,21 @@ test "word parser accepts hex and binary and checks bounds" {
     } catch { Invalid { why } => why }
     assert message == "number exceeds 32 bits: 4294967296"
 }
+
+test "immediate widths preserve sign and shift function bits" {
+    assert encode("addi x1,x0,-1")? == 0xfff00093
+    assert disassemble(0x80000013)? == "addi x0, x0, -2048"
+    assert encode("lui a0,0xabcde")? == 0xabcde537
+    assert disassemble(0x41f55513)? == "srai x10, x10, 31"
+    assert encode("mul a0,a1,a2")? == 0x02c58533
+}
+
+test "invalid immediates are not silently masked" {
+    for s in ["slli x1,x2,32","srai x1,x2,-1","lui x1,0x100000","ori x1,x2,2048","andi x1,x2,-2049"] {
+        let rejected = try {
+            let _ = encode(s)?
+            false
+        } catch { Invalid { why } => why.starts_with("immediate") }
+        assert rejected
+    }
+}

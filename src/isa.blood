@@ -14,6 +14,16 @@ fn encodings() -> Vec<Encoding> {
     }
     table.push(Encoding { name: "sub", base: 0x40000033, form: "R" })
     table.push(Encoding { name: "sra", base: 0x40005033, form: "R" })
+    let mul = ["mul","mulh","mulhsu","mulhu","div","divu","rem","remu"]
+    let imm = ["addi","slli","slti","sltiu","xori","srli","ori","andi"]
+    for i in 0..8 {
+        table.push(Encoding { name: mul[i].clone(), base: 0x02000033 | (i << 12), form: "R" })
+        let form = if i == 1 || i == 5 { "shift" } else { "I" }
+        table.push(Encoding { name: imm[i].clone(), base: 0x13 | (i << 12), form: form })
+    }
+    table.push(Encoding { name: "srai", base: 0x40005013, form: "shift" })
+    table.push(Encoding { name: "lui", base: 0x37, form: "U" })
+    table.push(Encoding { name: "auipc", base: 0x17, form: "U" })
     table
 }
 
@@ -21,22 +31,39 @@ pub fn encode(text: str) -> u64 fails { Invalid } {
     let line = parse_line(text)?
     for op in encodings() {
         if op.name != line.name { continue }
+        if op.form == "U" {
+            arity(line,2)?
+            let imm = bounded(integer(line.args[1])?,0,1048575)?
+            return op.base | (reg(line.args[0])? << 7) | (imm.to_u64() << 12)
+        }
         arity(line,3)?
         let rd = reg(line.args[0])?
         let rs1 = reg(line.args[1])?
-        let rs2 = reg(line.args[2])?
-        return op.base | (rd << 7) | (rs1 << 15) | (rs2 << 20)
+        let base = op.base | (rd << 7) | (rs1 << 15)
+        if op.form == "R" { return base | (reg(line.args[2])? << 20) }
+        let imm = integer(line.args[2])?
+        if op.form == "shift" { return base | (bounded(imm,0,31)?.to_u64() << 20) }
+        return base | (bits(bounded(imm,-2048,2047)?,12) << 20)
     }
     fail Invalid { why: "unknown instruction '${line.name}'" }
+}
+
+fn op_mask(form: str) -> u64 {
+    if form == "U" { return 0x7f }
+    if form == "I" { return 0x707f }
+    0xfe00707f
 }
 
 pub fn disassemble(word: u64) -> str fails { Invalid } {
     if word > 4294967295 { fail Invalid { why: "instruction exceeds 32 bits" } }
     for op in encodings() {
-        if (word & 0xfe00707f) != op.base { continue }
+        if (word & op_mask(op.form)) != op.base { continue }
         let rd = (word >> 7) & 31
         let rs1 = (word >> 15) & 31
         let rs2 = (word >> 20) & 31
+        if op.form == "U" { return "${op.name} x$rd, ${word >> 12}" }
+        if op.form == "I" { return "${op.name} x$rd, x$rs1, ${sign(word >> 20,12)}" }
+        if op.form == "shift" { return "${op.name} x$rd, x$rs1, $rs2" }
         return "${op.name} x$rd, x$rs1, x$rs2"
     }
     fail Invalid { why: "unknown instruction word ${hex(word)}" }
