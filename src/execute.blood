@@ -29,5 +29,5 @@ fn load_register(cpu: Machine, word: u64, code: u64, a: u64) -> u64 fails { Faul
 fn store_register(mut cpu: Machine, word: u64, code: u64, a: u64, b: u64) fails { Fault } {
     if code > 2 { fail illegal(word) }
     let target = wrap32(a.to_i64()+store_offset(word))
-    write_data(mut cpu.mem,target,1u64 << code,b)?
+    serial_store(mut cpu,target,1u64 << code,b)?
 }

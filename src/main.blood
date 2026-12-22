@@ -1,12 +1,21 @@
 namespace kestrel
 
-const USAGE: str = "usage: kestrel segments INPUT.elf\n       kestrel link BASE ENTRY OUTPUT.elf INPUT.o ...\n       kestrel link-bin BASE OUTPUT.bin INPUT.o ...\n       kestrel link-map BASE INPUT.o ...\n       kestrel inspect INPUT.elf\n       kestrel obj INPUT.s OUTPUT.o\n       kestrel asm INPUT.s OUTPUT.bin [BASE]\n       kestrel map INPUT.s [BASE]\n       kestrel dis INPUT.bin\n       kestrel encode 'INSTRUCTION'\n       kestrel decode WORD"
+const USAGE: str = "usage: kestrel run INPUT.elf [LIMIT]\n       kestrel segments INPUT.elf\n       kestrel link BASE ENTRY OUTPUT.elf INPUT.o ...\n       kestrel link-bin BASE OUTPUT.bin INPUT.o ...\n       kestrel link-map BASE INPUT.o ...\n       kestrel inspect INPUT.elf\n       kestrel obj INPUT.s OUTPUT.o\n       kestrel asm INPUT.s OUTPUT.bin [BASE]\n       kestrel map INPUT.s [BASE]\n       kestrel dis INPUT.bin\n       kestrel encode 'INSTRUCTION'\n       kestrel decode WORD"
 
 pub fn main() -> u8 {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.os.Libc } {
         let args = std.os.args()
         if args.len() == 1 && args[0] == "--help" { std.sys.Stdio.println(USAGE); return 0 }
         try {
+            if (args.len() == 2 || args.len() == 3) && args[0] == "run" {
+                let limit = if args.len() == 3 { unsigned(args[2])? } else { 1000000u64 }
+                let cpu = boot(std.sys.Fs.read(args[1])?)?
+                let stop = run_until(mut cpu,limit)
+                std.sys.Stdio.write_out(cpu.serial.view_of())?
+                std.sys.Stdio.eprintln(report(cpu,stop))
+                if stop.cause == 3 { return 0 }
+                return 3
+            }
             let mapping = args.len() >= 3 && args[0] == "link-map"
             let binary = args.len() >= 4 && args[0] == "link-bin"
             let executable = args.len() >= 5 && args[0] == "link"

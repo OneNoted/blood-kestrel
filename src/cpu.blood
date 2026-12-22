@@ -1,6 +1,7 @@
 namespace kestrel
 
 pub struct Machine {
+    serial: Vec<u8> = []
     mem: Memory
     pc: u64
     regs: [u64;32] = [0;32]
