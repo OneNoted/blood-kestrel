@@ -22,3 +22,23 @@ test "diagnostics use source lines and binary offsets" {
     } catch { Invalid { why } => why }
     assert b == "truncated word at byte 4"
 }
+
+test "forward and backward references use the instruction PC" {
+    let source = "head: beq a0,zero,done\naddi a0,a0,-1\njal zero,head\ndone: ebreak"
+    let bytes = assemble(source)?
+    assert read32(bytes,0)? == encode("beq a0,zero,12")?
+    assert read32(bytes,8)? == encode("jal zero,-8")?
+}
+
+test "symbol errors preserve source locations" {
+    let message = try {
+        let _ = assemble("a: b: ecall\n\nb: ebreak")?
+        ""
+    } catch { Invalid { why } => why }
+    assert message == "line 3: duplicate label 'b', first defined on line 1"
+    let missing = try {
+        let _ = assemble("\njal ra,fn")?
+        ""
+    } catch { Invalid { why } => why }
+    assert missing == "line 2: undefined symbol 'fn'"
+}

@@ -10,3 +10,8 @@ fn read32(bytes: Vec<u8>, at: u64) -> u64 fails { Invalid } {
     for k in 0..4 { word = word | (bytes[at+k].to_u64() << (8*k)) }
     word
 }
+
+fn patch32(mut bytes: Vec<u8>, at: u64, word: u64) fails { Invalid } {
+    if at > bytes.len() || bytes.len()-at < 4 { fail Invalid { why: "write outside section at byte $at" } }
+    for k in 0..4 { bytes[at+k] = ((word >> (8*k)) & 255).to_u8() }
+}

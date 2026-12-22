@@ -6,17 +6,17 @@ fn strip_comment(text: str) -> str {
 }
 
 pub fn assemble(source: str) -> Vec<u8> fails { Invalid } {
-    let out: Vec<u8> = []
-    let n: u64 = 0
-    for text in source.split("\n") {
-        n += 1
-        let line = strip_comment(text)
-        if line == "" { continue }
+    let section = parse_section(source)?
+    for fix in section.fixups {
         try {
-            emit32(mut out,encode(line)?)
-        } catch { Invalid { why } => fail Invalid { why: "line $n: $why" } }
+            let target = resolve(section,fix.target)?
+            let delta = target.to_i64()-fix.offset.to_i64()
+            let patch = if fix.kind == 16 { branch_bits(delta)? } else { jump_bits(delta)? }
+            let word = read32(section.data,fix.offset)?
+            patch32(mut section.data,fix.offset,word | patch)?
+        } catch { Invalid { why } => fail Invalid { why: "line ${fix.line}: $why" } }
     }
-    out
+    move section.data
 }
 
 pub fn listing(bytes: Vec<u8>) -> str fails { Invalid } {

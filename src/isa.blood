@@ -42,7 +42,10 @@ fn encodings() -> Vec<Encoding> {
 }
 
 pub fn encode(text: str) -> u64 fails { Invalid } {
-    let line = parse_line(text)?
+    encode_line(parse_line(text)?)?
+}
+
+fn encode_line(line: Line) -> u64 fails { Invalid } {
     for op in encodings() {
         if op.name != line.name { continue }
         if op.form == "fixed" { arity(line,0)?; return op.base }
