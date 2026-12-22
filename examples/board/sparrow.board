@@ -1,0 +1,4 @@
+flash 0x08000000,256K
+ram 0x20000000,64K
+stack 4K
+entry _start

@@ -51,3 +51,15 @@ run = "python tools/compressed.py"
 
 [tasks.debug]
 run = "python tools/debug.py"
+
+[tasks.board]
+run = "python tools/board.py"
+
+[tasks.alerts]
+run = """
+mkdir -p build
+transfusion run -- obj examples/board/boot.s build/boot.o
+clang --target=riscv32 -march=rv32im -mabi=ilp32 -mno-relax -ffreestanding -Os -c examples/board/main.c -o build/alerts.o
+transfusion run -- flash examples/board/sparrow.board build/alerts.elf build/boot.o build/alerts.o
+transfusion run -- reset examples/board/sparrow.board build/alerts.elf
+"""

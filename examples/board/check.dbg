@@ -1,0 +1,23 @@
+expect pc,_start
+expect word,count,0xa5a5a5a5
+expect half,samples,0xa5a5
+expect byte,threshold,0xa5
+until main
+expect stop,target
+expect sp,__stack_top
+expect word,count,0
+expect word,sum,0
+expect half,samples,81
+expect half,samples+12,51
+expect byte,threshold,100
+watch w,count,4
+continue
+expect stop,watch
+expect word,count,1
+unwatch
+continue
+expect stop,ebreak
+expect word,sum,449
+expect word,count,4
+expect a0,0
+expect uart,"alerts=4 total=449\n"
