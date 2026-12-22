@@ -43,3 +43,34 @@ test "division truncates toward zero and handles exceptional operands" {
         assert quotient(17,0,signed,true) == 17
     }
 }
+
+test "load and store widths sign extend and preserve unrelated registers" {
+    let cpu = boot(firmware("la t0,buf\nli a1,-1\nsw a1,0(t0)\nlb t1,0(t0)\nlbu t2,1(t0)\nlh t3,2(t0)\nlhu t4,0(t0)\nsb zero,1(t0)\nlw a0,0(t0)\n.data\nbuf: .word 0")?)?
+    for i in 0..10 { step(mut cpu)? }
+    assert cpu.regs[6] == 0xffffffff && cpu.regs[7] == 255
+    assert cpu.regs[28] == 0xffffffff && cpu.regs[29] == 65535
+    assert cpu.regs[10] == 0xffff00ff
+}
+
+test "control transfers preserve return address and only check taken targets" {
+    let cpu = boot(firmware("li a0,3\ncall loop\nbne zero,zero,2\njal ra,2\nloop: addi a0,a0,-1\nbnez a0,loop\nret")?)?
+    for i in 0..11 { step(mut cpu)? }
+    assert cpu.regs[10] == 0 && cpu.pc == 0x80000010
+    let trapped = try {
+        step(mut cpu)?
+        false
+    } catch { Fault { cause, value, why } => cause == 0 && value == 0x80000012 }
+    assert trapped && cpu.regs[1] == 0x8000000c
+}
+
+test "loads to zero still fault and ebreak does not retire" {
+    for s in ["lw zero,0(zero)","ebreak","ecall"] {
+        let cpu = boot(firmware(s)?)?
+        let code = try {
+            step(mut cpu)?
+            0u64
+        } catch { Fault { cause, value, why } => cause }
+        assert cpu.retired == 0 && cpu.pc == 0x80000000
+        assert code == (if s == "ecall" { 11u64 } else if s == "ebreak" { 3u64 } else { 5u64 })
+    }
+}

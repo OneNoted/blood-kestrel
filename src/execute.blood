@@ -1,0 +1,33 @@
+namespace kestrel
+
+fn target_address(base: u64, displacement: i64, indirect: bool) -> u64 fails { Fault } {
+    let target = wrap32(base.to_i64()+displacement)
+    if indirect { target = target & 0xfffffffe }
+    if target%4 != 0 { fail Fault { cause: 0, value: target, why: "misaligned instruction target" } }
+    target
+}
+
+fn taken(word: u64, code: u64, a: u64, b: u64) -> bool fails { Fault } {
+    if code == 0 { return a == b }
+    if code == 1 { return a != b }
+    if code == 4 { return sign(a,32) < sign(b,32) }
+    if code == 5 { return sign(a,32) >= sign(b,32) }
+    if code == 6 { return a < b }
+    if code == 7 { return a >= b }
+    fail illegal(word)
+}
+
+fn load_register(cpu: Machine, word: u64, code: u64, a: u64) -> u64 fails { Fault } {
+    if code == 3 || code > 5 { fail illegal(word) }
+    let size = 1u64 << (code & 3)
+    let target = wrap32(a.to_i64()+sign(word >> 20,12))
+    let value = read_data(cpu.mem,target,size)?
+    if code < 2 { return wrap32(sign(value,8*size)) }
+    value
+}
+
+fn store_register(mut cpu: Machine, word: u64, code: u64, a: u64, b: u64) fails { Fault } {
+    if code > 2 { fail illegal(word) }
+    let target = wrap32(a.to_i64()+store_offset(word))
+    write_data(mut cpu.mem,target,1u64 << code,b)?
+}
