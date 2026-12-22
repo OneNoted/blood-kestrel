@@ -63,3 +63,6 @@ clang --target=riscv32 -march=rv32im -mabi=ilp32 -mno-relax -ffreestanding -Os -
 transfusion run -- flash examples/board/sparrow.board build/alerts.elf build/boot.o build/alerts.o
 transfusion run -- reset examples/board/sparrow.board build/alerts.elf
 """
+
+[tasks.images]
+run = "python tools/images.py"
