@@ -25,6 +25,9 @@ fn merge_arch(mut isa: Extensions, name: str) fails { Invalid } {
     if !name.starts_with("rv32i") { fail Invalid { why: "expected RV32I architecture attributes" } }
     for feature in name.split("_") {
         if feature.starts_with("m") { isa.multiply = true }
+        if feature.starts_with("a") { isa.amo = true; isa.lrsc = true }
+        if feature.starts_with("zaamo") { isa.amo = true }
+        if feature.starts_with("zalrsc") { isa.lrsc = true }
         if feature.starts_with("c") || feature.starts_with("zca") { isa.compact = true }
         if feature.starts_with("zicsr") { isa.csr = true }
         if feature.starts_with("zifencei") { isa.fence_i = true }

@@ -1,6 +1,8 @@
 namespace kestrel
 
 struct Extensions {
+    amo: bool = false
+    lrsc: bool = false
     compact: bool = false
     csr: bool = false
     multiply: bool = false
@@ -8,6 +10,7 @@ struct Extensions {
 }
 
 fn observe_word(mut isa: Extensions, word: u64) {
+    if (word & 127) == 0x2f { isa.amo = true; isa.lrsc = true }
     if (word & 127) == 0x73 && (word & 0x7000) != 0 { isa.csr = true }
     if (word & 0xfe00007f) == 0x02000033 { isa.multiply = true }
     if word == 0x0000100f { isa.fence_i = true }
@@ -16,10 +19,13 @@ fn observe_word(mut isa: Extensions, word: u64) {
 fn architecture(isa: Extensions) -> str {
     let name = "rv32i2p1"
     if isa.multiply { name.push("_m2p0") }
+    if isa.amo && isa.lrsc { name.push("_a2p1") }
     if isa.compact { name.push("_c2p0") }
     if isa.csr { name.push("_zicsr2p0") }
     if isa.fence_i { name.push("_zifencei2p0") }
     if isa.multiply { name.push("_zmmul1p0") }
+    if isa.amo { name.push("_zaamo1p0") }
+    if isa.lrsc { name.push("_zalrsc1p0") }
     name
 }
 

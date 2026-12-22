@@ -1,0 +1,35 @@
+namespace kestrel
+
+test "Acquire and release encodings match the RV32 word layout" {
+    assert encode("lr.w.aq a0,(a1)")? == 0x1405a52f
+    assert encode("sc.w.rl a0,a1,(a2)")? == 0x1ab6252f
+    assert encode("amoswap.w.aqrl t0,t0,0(t0)")? == 0x0e52a2af
+    for op in ["lr.w","sc.w","amoadd.w","amoswap.w","amoxor.w","amoand.w","amoor.w","amomin.w","amomax.w","amominu.w","amomaxu.w"] {
+        for suffix in ["",".aq",".rl",".aqrl"] {
+            let args = if op == "lr.w" { "x0, (x31)" } else { "x0, x9, (x31)" }
+            let text = "$op$suffix $args"
+            assert disassemble(encode(text)?)? == text
+        }
+    }
+}
+
+test "Atomic address, operation and width errors are rejected" {
+    for s in ["lr.w a0,4(a2)","sc.w a0,(a2)","amoswap.d a0,a1,(a2)","amomax.w.rlaq a0,a1,(a2)"] {
+        let rejected = try { let _ = encode(s)?; false } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+    for word in [0x1415a52fu64,0x1405b52fu64,0x2800202fu64] {
+        let rejected = try { let _ = disassemble(word)?; false } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+}
+
+test "ELF atomic attributes survive links with compressed assembly" {
+    let obj = input_object("atom.o",".globl start\nstart: amoadd.w a0,a1,(a2)\nc.ebreak")?
+    let bytes = link_executable([obj],0,"start")?
+    let isa = Extensions {}
+    for h in read_elf(bytes)?.sections {
+        if h.kind == 0x70000003 { read_attributes(mut isa,bytes,h)? }
+    }
+    assert architecture(isa) == "rv32i2p1_a2p1_c2p0_zaamo1p0_zalrsc1p0"
+}
