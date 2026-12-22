@@ -1,0 +1,88 @@
+namespace kestrel
+
+@derive(Copy)
+pub struct Hart {
+    pc: u64
+    regs: [u64;32] = [0;32]
+    control: Control
+    retired: u64 = 0
+    reservation: u64 = NO_RESERVATION
+    halted: bool = false
+    sc_success: u64 = 0
+    sc_failure: u64 = 0
+    invalidations: u64 = 0
+}
+
+pub struct Cluster {
+    cpu: Machine
+    harts: Vec<Hart> = []
+    ticks: u64 = 0
+    running: u64
+    time: u64 = 0
+}
+
+pub fn cluster(bytes: Vec<u8>, count: u64) -> Cluster fails { Invalid } {
+    if count == 0 || count > 8 { fail Invalid { why: "expected 1 through 8 harts" } }
+    let system = Cluster { cpu: boot(bytes)?, running: count }
+    for i in 0..count {
+        let control = Control { compact: system.cpu.mem.compact, hart: i }
+        system.harts.push(Hart { pc: system.cpu.pc, control: control })
+    }
+    system
+}
+
+fn enter_hart(mut cpu: Machine, hart: Hart, time: u64) {
+    cpu.pc = hart.pc
+    cpu.regs = hart.regs
+    cpu.control = hart.control
+    cpu.control.time = time
+    cpu.retired = hart.retired
+    cpu.reservation = hart.reservation
+    refresh_external(mut cpu)
+}
+
+fn save_hart(mut hart: Hart, cpu: Machine) {
+    if cpu.retired != hart.retired && (cpu.last.word & 0xf800707f) == 0x1800202f {
+        if cpu.access.size == 0 { hart.sc_failure += 1 }
+        else { hart.sc_success += 1 }
+    }
+    hart.pc = cpu.pc
+    hart.regs = cpu.regs
+    hart.control = cpu.control
+    hart.retired = cpu.retired
+    hart.reservation = cpu.reservation
+}
+
+fn snoop_store(mut harts: Vec<Hart>, writer: u64, tx: Transfer) {
+    if !tx.write || tx.size == 0 { return }
+    for i in 0..harts.len() {
+        let at = harts[i].reservation
+        if at == NO_RESERVATION || i == writer || harts[i].halted { continue }
+        if tx.address < at+4 && tx.address+tx.size > at {
+            harts[i].reservation = NO_RESERVATION
+            harts[i].invalidations += 1
+        }
+    }
+}
+
+pub fn advance_hart(mut system: Cluster, id: u64) fails { Invalid } {
+    if id >= system.harts.len() { fail Invalid { why: "invalid hart $id" } }
+    if system.harts[id].halted { fail Invalid { why: "hart $id has halted" } }
+    enter_hart(mut system.cpu,system.harts[id],system.time)
+    try { cycle(mut system.cpu)? }
+    catch {
+        Fault { cause, value, why } => {
+            if cause != 3 {
+                fail Invalid { why: "hart $id tick ${system.ticks} pc=${hex(system.cpu.pc)}: $why cause=$cause value=${hex(value)}" }
+            }
+            system.harts[id].halted = true
+            system.harts[id].reservation = NO_RESERVATION
+            system.running -= 1
+            return
+        },
+    }
+    system.time = system.cpu.control.time
+    save_hart(mut system.harts[id],system.cpu)
+    snoop_store(mut system.harts,id,system.cpu.access)
+    system.ticks += 1
+}

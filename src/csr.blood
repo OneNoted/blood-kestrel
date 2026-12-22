@@ -1,6 +1,8 @@
 namespace kestrel
 
+@derive(Copy)
 pub struct Control {
+    hart: u64 = 0
     compact: bool = false
     configured: bool = false
     status: u64 = 0x1800
@@ -48,6 +50,7 @@ fn csr_read(c: Control, address: u64, word: u64) -> u64 fails { Fault } {
     if address == 0xb82 || address == 0xc82 { return c.instret >> 32 }
     if address == 0xc01 { return c.time & 0xffffffff }
     if address == 0xc81 { return c.time >> 32 }
+    if address == 0xf14 { return c.hart }
     if address >= 0xf11 && address <= 0xf14 { return 0 }
     fail illegal(word)
 }
