@@ -1,6 +1,7 @@
 namespace kestrel
 
 fn device_address(start: u64, end: u64) -> bool {
+    if start < GPIO_BASE+64 && end > GPIO_BASE { return true }
     if start < 0x02000004 && end > 0x02000000 { return true }
     if start < 0x02004008 && end > 0x02004000 { return true }
     if start < 0x0200c000 && end > 0x0200bff8 { return true }
@@ -16,6 +17,7 @@ fn pending_bits(c: Control) -> u64 {
 }
 
 fn bus_load(mut cpu: Machine, address: u64, size: u64) -> u64 fails { Fault } {
+    if gpio_register(address,size) { return gpio_read(cpu,address-GPIO_BASE)? }
     if address >= 0x10000000 && address < 0x10000008 && size == 1 { return serial_read(mut cpu,address)? }
     if size == 4 {
         if address == 0x02000000 { return flag(cpu.control.software) }
@@ -28,6 +30,7 @@ fn bus_load(mut cpu: Machine, address: u64, size: u64) -> u64 fails { Fault } {
 }
 
 fn bus_store(mut cpu: Machine, address: u64, size: u64, value: u64) fails { Fault } {
+    if gpio_register(address,size) { gpio_write(mut cpu,address-GPIO_BASE,value)?; return }
     if size == 4 {
         if address == 0x02000000 { cpu.control.software = (value & 1) != 0; return }
         if address == 0x02004000 { cpu.control.compare = low_half(cpu.control.compare,value); return }

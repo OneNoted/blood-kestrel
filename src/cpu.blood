@@ -1,6 +1,7 @@
 namespace kestrel
 
 pub struct Machine {
+    gpio: Gpio = Gpio {}
     last_rd: u64 = 0
     last: Fetched = Fetched { word: 0, size: 0 }
     access: Transfer = Transfer {}

@@ -1,0 +1,45 @@
+namespace kestrel
+
+test "GPIO direction selects between external state and latched outputs" {
+    let cpu = boot(firmware("ebreak")?)?
+    drive(mut cpu,255,0xa5)
+    bus_store(mut cpu,GPIO_BASE+4,4,0xf0)?
+    bus_store(mut cpu,GPIO_BASE+8,4,0x77)?
+    assert bus_load(mut cpu,GPIO_BASE,4)? == 0x75
+    bus_store(mut cpu,GPIO_BASE+12,4,128)?
+    bus_store(mut cpu,GPIO_BASE+16,4,32)?
+    bus_store(mut cpu,GPIO_BASE+20,4,16)?
+    assert pins(cpu) == 0xc5 && cpu.gpio.output == 0xc7
+    bus_store(mut cpu,GPIO_BASE+4,4,0)?
+    assert pins(cpu) == 0xa5
+}
+
+test "GPIO and UART level interrupts remain active until each source clears" {
+    let cpu = boot(firmware("ebreak")?)?
+    gpio_write(mut cpu,24,1)?
+    gpio_write(mut cpu,28,2)?
+    drive(mut cpu,3,3)
+    drive(mut cpu,3,0)
+    assert cpu.gpio.pending == 3 && !cpu.control.external
+    gpio_write(mut cpu,36,3)?
+    assert cpu.control.external
+    receive(mut cpu,[42])?
+    bus_store(mut cpu,0x10000001,1,1)?
+    gpio_write(mut cpu,32,1)?
+    assert cpu.gpio.pending == 2
+    gpio_write(mut cpu,32,2)?
+    assert cpu.control.external
+    assert bus_load(mut cpu,0x10000000,1)? == 42
+    assert !cpu.control.external
+}
+
+test "GPIO firmware sleeps until a selected edge wakes an external interrupt" {
+    let source = "li a0,0x10010000\nli a1,1\nsw a1,24(a0)\nsw a1,36(a0)\nla t0,handler\ncsrw mtvec,t0\nli t0,2048\ncsrw mie,t0\ncsrsi mstatus,8\nwfi\nebreak\nhandler: lw a2,32(a0)\nsw a2,32(a0)\nmret"
+    let cpu = boot(firmware(source)?)?
+    let _ = run_until(mut cpu,32)
+    assert cpu.control.waiting
+    drive(mut cpu,1,1)
+    let stop = run_until(mut cpu,10)
+    assert stop.cause == 3 && cpu.control.cause == 0x8000000b
+    assert cpu.regs[12] == 1 && cpu.gpio.pending == 0
+}

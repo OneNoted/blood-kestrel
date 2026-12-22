@@ -6,9 +6,6 @@ pub struct Serial {
     enable: bool = false
 }
 
-fn refresh_serial(mut cpu: Machine) {
-    cpu.control.external = cpu.uart.enable && cpu.uart.position < cpu.uart.input.len()
-}
 
 pub fn receive(mut cpu: Machine, bytes: Vec<u8>) fails { Invalid } {
     let uart = cpu.uart
@@ -18,7 +15,7 @@ pub fn receive(mut cpu: Machine, bytes: Vec<u8>) fails { Invalid } {
     pending.push_bytes(bytes)
     cpu.uart.input = move pending
     cpu.uart.position = 0
-    refresh_serial(mut cpu)
+    refresh_external(mut cpu)
 }
 
 fn serial_read(mut cpu: Machine, address: u64) -> u64 fails { Fault } {
@@ -26,7 +23,7 @@ fn serial_read(mut cpu: Machine, address: u64) -> u64 fails { Fault } {
         if cpu.uart.position == cpu.uart.input.len() { return 0 }
         let v = cpu.uart.input[cpu.uart.position]
         cpu.uart.position += 1
-        refresh_serial(mut cpu)
+        refresh_external(mut cpu)
         return v.to_u64()
     }
     if address == 0x10000001 { return flag(cpu.uart.enable) }
@@ -37,7 +34,7 @@ fn serial_read(mut cpu: Machine, address: u64) -> u64 fails { Fault } {
 fn serial_store(mut cpu: Machine, address: u64, size: u64, value: u64) fails { Fault } {
     if address == 0x10000001 && size == 1 {
         cpu.uart.enable = (value & 1) != 0
-        refresh_serial(mut cpu)
+        refresh_external(mut cpu)
         return
     }
     if address == 0x10000000 && size == 1 {
