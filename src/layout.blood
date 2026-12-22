@@ -20,6 +20,7 @@ struct Block {
 }
 
 struct Plan {
+    compact: bool = false
     units: Vec<Unit> = []
     blocks: Vec<Block> = []
     definitions: Vec<Symbol> = []
@@ -43,7 +44,7 @@ fn block_index(h: Header) -> u64 fails { Invalid } {
 fn read_unit(input: Input) -> Unit fails { Invalid } {
     let elf = read_elf(input.bytes)?
     if elf.kind != 1 { fail Invalid { why: "expected a relocatable object" } }
-    if elf.flags != 0 { fail Invalid { why: "expected uncompressed soft-float ILP32 object flags" } }
+    if elf.flags > 1 { fail Invalid { why: "expected soft-float ILP32 object flags" } }
     let unit = Unit { path: input.path.clone(), elf: move elf }
     for h in unit.elf.sections {
         let _ = block_index(h)?
@@ -88,6 +89,7 @@ fn link_plan(inputs: Vec<Input>, base: u64) -> Plan fails { Invalid } {
     for input in inputs {
         try {
             let unit = read_unit(input)?
+            if unit.elf.flags == 1 { plan.compact = true }
             plan.units.push(move unit)
         } catch { Invalid { why } => fail Invalid { why: "${input.path}: $why" } }
     }

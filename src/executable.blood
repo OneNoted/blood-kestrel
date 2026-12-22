@@ -5,8 +5,9 @@ fn entry_point(plan: Plan, name: str) -> u64 fails { Invalid } {
     if i == plan.definitions.len() { fail Invalid { why: "missing global entry '$name'" } }
     let symbol = plan.definitions[i]
     let text = plan.blocks[0]
-    if symbol.section != 1 || symbol.value%4 != 0 || symbol.value+4 > text.address+text.size {
-        fail Invalid { why: "entry '$name' is not a word in executable memory" }
+    let width: u64 = if plan.compact { 2 } else { 4 }
+    if symbol.section != 1 || symbol.value%width != 0 || symbol.value+width > text.address+text.size {
+        fail Invalid { why: "entry '$name' is outside executable memory or misaligned" }
     }
     symbol.value
 }
@@ -65,6 +66,7 @@ pub fn link_executable(inputs: Vec<Input>, base: u64, entry: str) -> Vec<u8> fai
     }
     append_symbols(mut parts,linked_symbols(plan)?)
     let bytes = elf_header(2,start,programs,parts.len())
+    if plan.compact { patch32(mut bytes,36,1)? }
     let offset = 52+32*programs
     for block in plan.blocks {
         offset = aligned(offset,block.align)

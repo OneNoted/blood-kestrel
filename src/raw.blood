@@ -18,6 +18,17 @@ fn apply_fixup(mut out: Vec<u8>, at: u64, pc: u64, target: u64, fix: Fixup) fail
     if fix.kind == 27 { lower_patch(mut out,at,wrap32(address))?; return }
     if fix.kind == 28 { lower_store_patch(mut out,at,wrap32(address))?; return }
     let delta = address-pc.to_i64()
+    if fix.kind == 44 || fix.kind == 45 {
+        let half = read16(out,at)?
+        let patched = if fix.kind == 44 {
+            (half & 0xe383) | scatter(delta,cb_order(),1,true)?
+        } else {
+            (half & 0xe003) | scatter(delta,cj_order(),1,true)?
+        }
+        out[at] = (patched & 255).to_u8()
+        out[at+1] = (patched >> 8).to_u8()
+        return
+    }
     if fix.kind == 18 || fix.kind == 19 || fix.kind == 23 {
         upper_patch(mut out,at,wrap32(delta))?
         if fix.kind == 18 || fix.kind == 19 { lower_patch(mut out,at+4,wrap32(delta))? }

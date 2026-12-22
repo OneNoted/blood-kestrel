@@ -31,6 +31,7 @@ fn relocate(mut image: Vec<u8>, plan: Plan, unit: Unit, base: u64, rel: Relocati
     let h = unit.elf.sections[rel.section]
     if (h.flags & 2) == 0 || rel.kind == 0 || rel.kind == 51 { return }
     let size: u64 = if rel.kind == 18 || rel.kind == 19 { 8 } else { 4 }
+    if rel.kind == 44 || rel.kind == 45 { size = 2 }
     if h.kind == 8 || rel.offset+size > h.size { fail Invalid { why: "relocation exceeds stored section" } }
     let pc = unit.starts[rel.section]+rel.offset
     let at = pc-base

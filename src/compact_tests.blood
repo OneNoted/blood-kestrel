@@ -85,3 +85,26 @@ test "compressed offsets require natural scaling and fitting range" {
         assert rejected
     }
 }
+
+test "compressed branches patch local and external symbols at the last halfword" {
+    let source = ".global start\nc.nop\nstart: c.li a0,3\nagain: c.addi a0,-1\nc.bnez a0,again\nc.j done"
+    let bytes = assemble("$source\ndone: c.ebreak")?
+    assert read16(bytes,6)? == encode("c.bnez a0,-2")?
+    assert read16(bytes,8)? == encode("c.j 2")?
+    let a = input_object("a.o",source)?
+    let b = input_object("b.o",".global done\ndone: ebreak")?
+    let cpu = boot(link_executable([a,b],0x1000,"start")?)?
+    assert cpu.mem.compact && cpu.pc == 0x1002
+    let stop = run_until(mut cpu,20)
+    assert stop.cause == 3 && cpu.pc == 0x100c && cpu.retired == 8
+}
+
+test "compressed jump relocations reject distant symbols and odd addends" {
+    for s in ["c.j where\n.space 2046\nwhere: c.nop","where: c.bnez a0,where+1"] {
+        let rejected = try {
+            let _ = assemble(s)?
+            false
+        } catch { Invalid { why } => why.contains("line 1") }
+        assert rejected
+    }
+}
