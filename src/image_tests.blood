@@ -64,3 +64,28 @@ test "S-record parser rejects inconsistent control records with otherwise valid 
         assert rejected
     }
 }
+test "Intel output splits an address window and retains a sparse top byte" {
+    let image = Firmware { has_entry: true, entry: 65534 }
+    append_payload(mut image,65534,[1,2,3,4])?
+    append_payload(mut image,4294967295,[5])?
+    let encoded = export_intel(image)
+    let text = std.text.from_utf8_slice(encoded.view_of()) ?? ""
+    assert text.starts_with(":02FFFE000102FE\r\n:020000040001F9\r\n")
+    let restored = read_image(encoded)?
+    assert restored.entry == image.entry && restored.data.len() == 5
+    assert restored.ranges[1].dest == 4294967295 && restored.data[4] == 5
+}
+
+test "S3 export uses a count record and requires a real entry" {
+    let image = Firmware { has_entry: true, entry: 0x1000010 }
+    append_payload(mut image,0x1000010,[65])?
+    let bytes = export_motorola(image)?
+    let text = std.text.from_utf8_slice(bytes.view_of()) ?? ""
+    assert text == "S0030000FC\r\nS3060100001041A7\r\nS5030001FB\r\nS70501000010E9\r\n"
+    image.has_entry = false
+    let bad = try {
+        let _ = export_motorola(image)?
+        false
+    } catch { Invalid { why } => why.contains("start address") }
+    assert bad
+}
