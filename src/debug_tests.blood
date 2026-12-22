@@ -116,3 +116,22 @@ test "profile windows distinguish handler entry and idle from retired loads and 
     let text = debug_script(mut d,"step 3\nprofile on\nstep 10\nprofile off\nstep 2\nprofile")?
     assert text.contains("retired=5 compact=0 traps=1 idle=4 reads=1 writes=1 sites=5")
 }
+test "debug scripts can inject serial bytes and assert state at two different stops" {
+    let source = "li t0,0x10000000\nlb a0,0(t0)\nsb a0,0(t0)\nend: ebreak\n.data\nitem: .word 123"
+    let d = debugger(firmware(source)?)?
+    let log = debug_script(mut d,"send \"\\xff\"\nwatch r,0x10000000,1\ncontinue\nexpect stop,watch\nexpect a0,-1\ncontinue\nexpect pc,end\nexpect stop,ebreak\nexpect uart,\"\\xff\"\nexpect word,item,123\nexpect csr.cycle,3")?
+    assert log.contains("ok uart\nok word\nok csr.cycle")
+}
+
+test "debug checks fail at the first state mismatch with actual and expected values" {
+    let d = debugger(firmware("c.li a0,5\nc.ebreak")?)?
+    let msg = try {
+        let _ = debug_script(mut d,"continue\nexpect a0,6\nstep")?
+        ""
+    } catch { Invalid { why } => why }
+    assert msg == "debug line 2: a0: expected 0x00000006, got 0x00000005"
+    for cmd in ["expect stop,limit","expect uart,\"#\"","expect byte,.,0"] {
+        let bad = try { let _ = command(mut d,cmd)?; false } catch { Invalid { why } => why.contains("expected") }
+        assert bad
+    }
+}

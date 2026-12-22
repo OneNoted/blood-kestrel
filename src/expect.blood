@@ -1,0 +1,35 @@
+namespace kestrel
+
+fn expect_uart(actual: Vec<u8>, expected: Vec<u8>) fails { Invalid } {
+    for i in 0..expected.len() {
+        if i >= actual.len() { fail Invalid { why: "UART ended at byte $i, expected ${expected.len()} bytes" } }
+        if actual[i] != expected[i] {
+            fail Invalid { why: "UART byte $i: expected ${expected[i]}, got ${actual[i]}" }
+        }
+    }
+    if actual.len() != expected.len() {
+        fail Invalid { why: "expected ${expected.len()} UART bytes, got ${actual.len()}" }
+    }
+}
+
+fn expect_command(d: Debugger, line: Line) -> str fails { Invalid, Fault } {
+    if line.args.len() < 2 { fail Invalid { why: "expected a subject and an expected value" } }
+    let subject = line.args[0]
+    let memory = subject == "word" || subject == "byte" || subject == "half"
+    arity(line,if memory { 3u64 } else { 2u64 })?
+    let arg = line.args[line.args.len()-1]
+    if subject == "stop" {
+        if arg != d.stop { fail Invalid { why: "expected stop $arg, got ${d.stop}" } }
+    } else if subject == "uart" {
+        expect_uart(d.cpu.serial,string_bytes(arg)?)?
+    } else {
+        let expected = if arg.starts_with("-") { bits(bounded(integer(arg)?,-2147483648,0)?,32) } else { debug_address(d,arg)? }
+        let actual: u64 = 0
+        if memory {
+            let width: u64 = if subject == "word" { 4 } else if subject == "half" { 2 } else { 1 }
+            actual = read_data(d.cpu.mem,debug_address(d,line.args[1])?,width)?
+        } else { actual = lookup_register(d,subject)? }
+        if actual != expected { fail Invalid { why: "$subject: expected ${hex(expected)}, got ${hex(actual)}" } }
+    }
+    "ok $subject"
+}
