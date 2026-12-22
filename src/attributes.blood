@@ -1,6 +1,7 @@
 namespace kestrel
 
 struct Extensions {
+    compact: bool = false
     csr: bool = false
     multiply: bool = false
     fence_i: bool = false
@@ -15,6 +16,7 @@ fn observe_word(mut isa: Extensions, word: u64) {
 fn architecture(isa: Extensions) -> str {
     let name = "rv32i2p1"
     if isa.multiply { name.push("_m2p0") }
+    if isa.compact { name.push("_c2p0") }
     if isa.csr { name.push("_zicsr2p0") }
     if isa.fence_i { name.push("_zifencei2p0") }
     if isa.multiply { name.push("_zmmul1p0") }

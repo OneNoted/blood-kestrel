@@ -45,3 +45,22 @@ test "reserved compressed words trap with the original halfword" {
     let stop = run_until(mut cpu,1)
     assert stop.cause == 2 && stop.value == 0 && cpu.pc == 0x80000000
 }
+
+test "explicit compact arithmetic preserves mixed source lengths" {
+    let source = "c.nop\naddi a0,a1,101\nc.li a0,-32\nc.addi t0,1\nc.lui a0,0xfffff\nc.mv t1,t0\nc.sub a1,a2\nc.andi s0,-2\nc.jr ra\nc.ebreak"
+    let bytes = assemble(source)?
+    assert bytes.len() == 22
+    let encoded = assemble(listing(bytes)?)?
+    for i in 0..bytes.len() { assert encoded[i] == bytes[i] }
+    assert read_elf(object(source)?)?.flags == 1
+}
+
+test "compact bank and reserved register checks reject invalid operands" {
+    for s in ["c.srli t0,8","c.add x1,x0","c.lui sp,1","c.jr zero","c.li a0,32"] {
+        let rejected = try {
+            let _ = encode(s)?
+            false
+        } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+}

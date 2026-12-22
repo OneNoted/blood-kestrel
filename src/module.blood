@@ -98,11 +98,18 @@ fn source_line(mut m: Module, text: str, n: u64) fails { Invalid } {
     }
     else {
         if i != 0 { fail Invalid { why: "instructions require .text" } }
-        if m.sections[i].data.len()%4 != 0 { fail Invalid { why: "unaligned instruction" } }
         let start = m.sections[i].data.len()
-        emit_instruction(mut m.sections[i],stmt,n)?
-        let word = read32(m.sections[i].data,start)?
-        observe_word(mut m.isa,word)
+        let compact = stmt.name.starts_with("c.")
+        if start%2 != 0 || (!compact && !m.isa.compact && start%4 != 0) { fail Invalid { why: "unaligned instruction" } }
+        if compact {
+            let half = compact_encode(stmt)?
+            emit16(mut m.sections[i].data,half)
+            m.isa.compact = true
+        } else {
+            emit_instruction(mut m.sections[i],stmt,n)?
+            let word = read32(m.sections[i].data,start)?
+            observe_word(mut m.isa,word)
+        }
         reserve(m.sections[i],0)?
     }
 }

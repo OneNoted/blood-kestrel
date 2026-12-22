@@ -26,6 +26,7 @@ pub fn object(source: str) -> Vec<u8> fails { Invalid } {
     }
     parts.push(attributes(m.isa)?)
     let elf = elf_header(1,0,0,parts.len())
+    if m.isa.compact { patch32(mut elf,36,1)? }
     finish_elf(mut elf,parts)?
     elf
 }

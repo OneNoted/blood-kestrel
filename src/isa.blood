@@ -43,7 +43,9 @@ fn encodings() -> Vec<Encoding> {
 }
 
 pub fn encode(text: str) -> u64 fails { Invalid } {
-    encode_line(alias(parse_line(text)?)?)?
+    let line = parse_line(text)?
+    if line.name.starts_with("c.") { return compact_encode(line)? }
+    encode_line(alias(line)?)?
 }
 
 fn encode_line(line: Line) -> u64 fails { Invalid } {
