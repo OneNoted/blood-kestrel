@@ -10,7 +10,13 @@ pub fn assemble(source: str) -> Vec<u8> fails { Invalid } {
     for fix in section.fixups {
         try {
             let target = resolve(section,fix.target)?
-            let delta = target.to_i64()-fix.offset.to_i64()
+            let address = target.to_i64()+fix.addend
+            if fix.kind == 1 {
+                let value = bounded(address,-2147483648,4294967295)?
+                patch32(mut section.data,fix.offset,bits(value,32))?
+                continue
+            }
+            let delta = address-fix.offset.to_i64()
             let patch = if fix.kind == 16 { branch_bits(delta)? } else { jump_bits(delta)? }
             let word = read32(section.data,fix.offset)?
             patch32(mut section.data,fix.offset,word | patch)?
