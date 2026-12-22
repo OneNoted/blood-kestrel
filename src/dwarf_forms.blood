@@ -1,0 +1,84 @@
+namespace kestrel
+
+@derive(Copy)
+struct DwarfStrings {
+    line: Cursor = Cursor { end: 0 }
+    debug: Cursor = Cursor { end: 0 }
+}
+
+fn dwarf_strings(elf: Elf) -> DwarfStrings fails { Invalid } {
+    let tables = DwarfStrings {}
+    for h in elf.sections {
+        if h.name != ".debug_line_str" && h.name != ".debug_str" { continue }
+        if h.kind != 1 || (h.flags & 2048) != 0 { fail Invalid { why: "expected uncompressed ${h.name}" } }
+        let table = Cursor { pos: h.offset, end: h.offset+h.size }
+        if h.name == ".debug_line_str" { tables.line = table }
+        else { tables.debug = table }
+    }
+    tables
+}
+
+@derive(Copy)
+struct Column {
+    content: u64
+    form: u64
+}
+
+fn form_string(bytes: Vec<u8>, mut c: Cursor, tables: DwarfStrings, form: u64) -> str fails { Invalid } {
+    if form == 8 { return dwarf_string(bytes,mut c)? }
+    if form != 14 && form != 31 { fail Invalid { why: "expected DWARF string form" } }
+    let table = if form == 14 { tables.debug } else { tables.line }
+    let _ = take(mut table,dwarf_uint(bytes,mut c,4)?)?
+    dwarf_string(bytes,mut table)?
+}
+
+fn form_number(bytes: Vec<u8>, mut c: Cursor, form: u64) -> u64 fails { Invalid } {
+    if form == 15 { return uleb(bytes,mut c)? }
+    if form == 11 { return dwarf_uint(bytes,mut c,1)? }
+    if form == 5 { return dwarf_uint(bytes,mut c,2)? }
+    if form == 6 { return dwarf_uint(bytes,mut c,4)? }
+    fail Invalid { why: "unsupported line form $form" }
+}
+
+fn skip_form(bytes: Vec<u8>, mut c: Cursor, form: u64) fails { Invalid } {
+    if form == 30 { let _ = take(mut c,16)? }
+    else if form == 7 { let _ = take(mut c,8)? }
+    else if form == 8 { let _ = dwarf_string(bytes,mut c)? }
+    else if form == 14 || form == 31 { let _ = take(mut c,4)? }
+    else if form == 9 { let size = uleb(bytes,mut c)?; let _ = take(mut c,size)? }
+    else { let _ = form_number(bytes,mut c,form)? }
+}
+
+fn read_schema(mut header: LineHeader, bytes: Vec<u8>, mut c: Cursor, tables: DwarfStrings, files: bool) fails { Invalid } {
+    let columns: Vec<Column> = []
+    let count = dwarf_uint(bytes,mut c,1)?
+    if count > 32 { fail Invalid { why: "too many line schema columns" } }
+    for i in 0..count {
+        columns.push(Column { content: uleb(bytes,mut c)?, form: uleb(bytes,mut c)? })
+    }
+    let rows = uleb(bytes,mut c)?
+    if rows > 65536 { fail Invalid { why: "too many line table rows" } }
+    for i in 0..rows {
+        let path = ""
+        let directory: u64 = 0
+        for column in columns {
+            if column.content == 1 { path = form_string(bytes,mut c,tables,column.form)? }
+            else if column.content == 2 { directory = form_number(bytes,mut c,column.form)? }
+            else { skip_form(bytes,mut c,column.form)? }
+        }
+        if path == "" { fail Invalid { why: "missing line path" } }
+        if files {
+            if header.directories.len() > 0 || directory != 0 {
+                path = source_path(header,directory,path)?
+            }
+            remember_path(mut header,path,true)?
+        } else { remember_path(mut header,path,false)? }
+    }
+}
+
+fn remember_path(mut header: LineHeader, path: str, file: bool) fails { Invalid } {
+    header.path_bytes += path.len()
+    if header.path_bytes > 4194304 { fail Invalid { why: "line paths exceed 4 MiB" } }
+    if file { header.files.push(path.clone()) }
+    else { header.directories.push(path.clone()) }
+}

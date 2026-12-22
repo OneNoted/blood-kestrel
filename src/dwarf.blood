@@ -16,6 +16,7 @@ struct LineRange {
 }
 
 struct SourceMap {
+    path_bytes: u64 = 0
     paths: Vec<str> = []
     ranges: Vec<LineRange> = []
 }
@@ -62,8 +63,8 @@ fn extended_line(mut state: Location, mut header: LineHeader, bytes: Vec<u8>, mu
     op == 1
 }
 
-fn interpret_lines(mut map: SourceMap, bytes: Vec<u8>, mut unit: Cursor) fails { Invalid } {
-    let header = line_header(bytes,mut unit)?
+fn interpret_lines(mut map: SourceMap, bytes: Vec<u8>, mut unit: Cursor, tables: DwarfStrings) fails { Invalid } {
+    let header = line_header(bytes,mut unit,tables)?
     let state = Location { statement: header.statement }
     let previous = state
     let pending = false
@@ -91,12 +92,15 @@ fn interpret_lines(mut map: SourceMap, bytes: Vec<u8>, mut unit: Cursor) fails {
     }
     if pending { fail Invalid { why: "line sequence missing DW_LNE_end_sequence" } }
     if map.paths.len()+header.files.len() > 65536 { fail Invalid { why: "too many source paths" } }
+    map.path_bytes += header.path_bytes
+    if map.path_bytes > 16777216 { fail Invalid { why: "source paths exceed 16 MiB" } }
     for file in header.files { map.paths.push(file.clone()) }
 }
 
 fn read_lines(bytes: Vec<u8>, elf: Elf) -> SourceMap fails { Invalid } {
     if elf.kind != 2 { fail Invalid { why: "line lookup requires an executable" } }
     let map = SourceMap {}
+    let tables = dwarf_strings(elf)?
     for h in elf.sections {
         if h.name != ".debug_line" { continue }
         if h.kind != 1 || (h.flags & 2048) != 0 { fail Invalid { why: "expected uncompressed .debug_line" } }
@@ -105,7 +109,7 @@ fn read_lines(bytes: Vec<u8>, elf: Elf) -> SourceMap fails { Invalid } {
             let size = dwarf_uint(bytes,mut c,4)?
             let start = take(mut c,size)?
             let unit = Cursor { pos: start, end: start+size }
-            interpret_lines(mut map,bytes,mut unit)?
+            interpret_lines(mut map,bytes,mut unit,tables)?
         }
     }
     map

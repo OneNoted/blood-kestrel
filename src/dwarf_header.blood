@@ -1,6 +1,7 @@
 namespace kestrel
 
 struct LineHeader {
+    path_bytes: u64 = 0
     version: u64
     step: u64
     statement: bool
@@ -27,7 +28,7 @@ fn legacy_file(mut header: LineHeader, bytes: Vec<u8>, mut c: Cursor) -> bool fa
     let _ = uleb(bytes,mut c)?
     let _ = uleb(bytes,mut c)?
     let path = source_path(header,directory,name)?
-    header.files.push(path)
+    remember_path(mut header,path,true)?
     true
 }
 
@@ -37,7 +38,7 @@ fn legacy_tables(mut header: LineHeader, bytes: Vec<u8>, mut c: Cursor) fails { 
     loop {
         let name = dwarf_string(bytes,mut c)?
         if name == "" { break }
-        header.directories.push(name)
+        remember_path(mut header,name,false)?
         if header.directories.len() > 65536 { fail Invalid { why: "too many line directories" } }
     }
     while legacy_file(mut header,bytes,mut c)? {
@@ -45,9 +46,14 @@ fn legacy_tables(mut header: LineHeader, bytes: Vec<u8>, mut c: Cursor) fails { 
     }
 }
 
-fn line_header(bytes: Vec<u8>, mut unit: Cursor) -> LineHeader fails { Invalid } {
+fn line_header(bytes: Vec<u8>, mut unit: Cursor, tables: DwarfStrings) -> LineHeader fails { Invalid } {
     let version = dwarf_uint(bytes,mut unit,2)?
-    if version < 2 || version > 4 { fail Invalid { why: "unsupported DWARF line version $version" } }
+    if version < 2 || version > 5 { fail Invalid { why: "unsupported DWARF line version $version" } }
+    if version == 5 {
+        if dwarf_uint(bytes,mut unit,1)? != 4 || dwarf_uint(bytes,mut unit,1)? != 0 {
+            fail Invalid { why: "expected flat RV32 line addresses" }
+        }
+    }
     let size = dwarf_uint(bytes,mut unit,4)?
     let pos = take(mut unit,size)?
     let c = Cursor { pos: pos, end: pos+size }
@@ -64,7 +70,10 @@ fn line_header(bytes: Vec<u8>, mut unit: Cursor) -> LineHeader fails { Invalid }
         base: base, range: range, special: special
     }
     for i in 1..special { header.lengths.push(dwarf_uint(bytes,mut c,1)?) }
-    legacy_tables(mut header,bytes,mut c)?
+    if version == 5 {
+        read_schema(mut header,bytes,mut c,tables,false)?
+        read_schema(mut header,bytes,mut c,tables,true)?
+    } else { legacy_tables(mut header,bytes,mut c)? }
     if c.pos != c.end { fail Invalid { why: "unexpected trailing line header data" } }
     header
 }
