@@ -55,3 +55,22 @@ test "link flags require explicit roots for entryless collection and reject orph
         assert rejected
     }
 }
+test "a discarded AUIPC at offset zero cannot satisfy a live PC-relative pair" {
+    let source = ".section .text.dead\nla a1,missing\n.section .text.start\n.globl start\nstart: la a0,item\nebreak\n.data\nitem: .word 123"
+    let bytes = link_selected([input_object("a",source)?],0,"start",LinkOptions { collect: true })?
+    let cpu = boot(bytes)?
+    assert run_until(mut cpu,4).cause == 3 && cpu.regs[10] == 12
+}
+test "duplicated active HI20 relocations cannot describe the same anchor" {
+    let source = ".global start\nstart: la a0,dest\nebreak\n.data\ndest: .word 2"
+    let input = input_object("a",source)?
+    let elf = read_elf(input.bytes)?
+    for section in elf.sections {
+        if section.kind != 4 { continue }
+        patch32(mut input.bytes,section.offset+12,0)?
+        patch32(mut input.bytes,section.offset+16,read32(input.bytes,section.offset+4)?)?
+    }
+    let bad = try { let _ = link_executable([input],0,"start")?; false }
+              catch { Invalid { why } => why.contains("duplicate HI20") }
+    assert bad
+}

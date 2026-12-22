@@ -25,17 +25,28 @@ fn image_bytes(plan: Plan, inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Inv
     image
 }
 
-fn anchor_value(plan: Plan, unit: Unit, pc: u64) -> u64 fails { Invalid } {
-    for pair in unit.elf.relocations {
-        if pair.kind == 23 && unit.starts[pair.section]+pair.offset == pc {
-            let target = resolve_symbol(plan,unit,pair.symbol)?
-            return wrap32(target.to_i64()+pair.addend-pc.to_i64())
+fn live_anchors(unit: Unit) -> Map<u64,u64> fails { Invalid } {
+    let anchors = Map.new<u64,u64>()
+    for i in 0..unit.elf.relocations.len() {
+        let rel = unit.elf.relocations[i]
+        if rel.kind != 23 || (unit.elf.sections[rel.section].flags & 2) == 0 { continue }
+        let pc = unit.starts[rel.section]+rel.offset
+        if anchors.lookup(pc) is .Some(_) {
+            fail Invalid { why: "${unit.path}: duplicate HI20 relocation at ${hex(pc)}" }
         }
+        anchors.insert(pc,i)
     }
-    fail Invalid { why: "missing HI20 relocation at ${hex(pc)}" }
+    anchors
 }
 
-fn relocate(mut image: Vec<u8>, plan: Plan, unit: Unit, base: u64, rel: Relocation) fails { Invalid } {
+fn anchor_value(plan: Plan, unit: Unit, anchors: Map<u64,u64>, pc: u64) -> u64 fails { Invalid } {
+    let i = anchors.lookup(pc) ?? fail Invalid { why: "missing HI20 relocation at ${hex(pc)}" }
+    let pair = unit.elf.relocations[i]
+    let target = resolve_symbol(plan,unit,pair.symbol)?
+    wrap32(target.to_i64()+pair.addend-pc.to_i64())
+}
+
+fn relocate(mut image: Vec<u8>, plan: Plan, unit: Unit, anchors: Map<u64,u64>, base: u64, rel: Relocation) fails { Invalid } {
     let h = unit.elf.sections[rel.section]
     if (h.flags & 2) == 0 || rel.kind == 0 || rel.kind == 51 { return }
     let size: u64 = if rel.kind == 18 || rel.kind == 19 { 8 } else { 4 }
@@ -46,7 +57,7 @@ fn relocate(mut image: Vec<u8>, plan: Plan, unit: Unit, base: u64, rel: Relocati
     let target = resolve_symbol(plan,unit,rel.symbol)?
     if rel.kind == 24 || rel.kind == 25 {
         if rel.addend != 0 { fail Invalid { why: "unsupported PC-relative low addend" } }
-        let value = anchor_value(plan,unit,target)?
+        let value = anchor_value(plan,unit,anchors,target)?
         if rel.kind == 24 { lower_patch(mut image,at,value)? }
         else { lower_store_patch(mut image,at,value)? }
         return
@@ -58,8 +69,9 @@ fn relocate(mut image: Vec<u8>, plan: Plan, unit: Unit, base: u64, rel: Relocati
 fn link_bytes(plan: Plan, inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Invalid } {
     let image = image_bytes(plan,inputs,base)?
     for unit in plan.units {
+        let anchors = live_anchors(unit)?
         for rel in unit.elf.relocations {
-            try { relocate(mut image,plan,unit,base,rel)? }
+            try { relocate(mut image,plan,unit,anchors,base,rel)? }
             catch {
                 Invalid { why } => {
                     let section = unit.elf.sections[rel.section].name
