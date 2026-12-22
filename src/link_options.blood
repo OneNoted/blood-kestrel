@@ -10,6 +10,10 @@ fn link_options(args: Vec<str>, mut begin: u64) -> LinkOptions fails { Invalid }
         if arg == "--gc-sections" {
             if options.collect { fail Invalid { why: "duplicate --gc-sections" } }
             options.collect = true
+        } else if arg == "--debug-lines" {
+            if args[0] != "link" && args[0] != "flash" { fail Invalid { why: "--debug-lines requires ELF output" } }
+            if options.debug_lines { fail Invalid { why: "duplicate --debug-lines" } }
+            options.debug_lines = true
         } else if arg.starts_with("--keep=") {
             let name = arg[7..arg.len()]
             validate_name(name)?

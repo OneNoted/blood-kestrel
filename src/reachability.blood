@@ -1,6 +1,7 @@
 namespace kestrel
 
 pub struct LinkOptions {
+    debug_lines: bool = false
     collect: bool = false
     keep: Vec<str> = []
 }

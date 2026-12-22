@@ -22,6 +22,7 @@ struct Block {
 }
 
 struct Plan {
+    debug_lines: bool = false
     removed: Vec<str> = []
     reasons: Vec<str> = []
     compact: bool = false
@@ -85,7 +86,7 @@ fn place_block(mut plan: Plan, index: u64, cursor: u64) -> u64 fails { Invalid }
 
 fn collect_inputs(inputs: Vec<Input>, entry: str, options: LinkOptions) -> Plan fails { Invalid } {
     if inputs.len() == 0 { fail Invalid { why: "no input objects" } }
-    let plan = Plan {}
+    let plan = Plan { debug_lines: options.debug_lines }
     plan.blocks.push(Block { name: ".text", flags: 6 })
     plan.blocks.push(Block { name: ".rodata", flags: 2 })
     plan.blocks.push(Block { name: ".data", flags: 3 })

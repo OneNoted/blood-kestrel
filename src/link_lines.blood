@@ -1,0 +1,85 @@
+namespace kestrel
+
+fn line_input(elf: Elf, bytes: Vec<u8>, mut data: Vec<u8>, name: str) -> Cursor fails { Invalid } {
+    let c = Cursor { end: 0 }
+    let found = false
+    for h in elf.sections {
+        if h.name != name { continue }
+        if found { fail Invalid { why: "duplicate $name section" } }
+        if h.kind != 1 || (h.flags & 2048) != 0 { fail Invalid { why: "expected uncompressed $name" } }
+        if data.len()+h.size > 16777216 { fail Invalid { why: "line and string sections exceed 16 MiB" } }
+        c = Cursor { pos: data.len(), end: data.len()+h.size }
+        data.push_bytes(bytes.slice(h.offset,h.offset+h.size))
+        found = true
+    }
+    c
+}
+
+fn relocate_line(mut data: Vec<u8>, mut map: SourceMap, elf: Elf, r: Relocation) fails { Invalid } {
+    if r.kind == 0 { return }
+    if r.kind != 1 { fail Invalid { why: "unsupported .debug_line relocation ${r.kind} at ${r.offset}" } }
+    let symbol = elf.symbols[r.symbol]
+    if symbol.section == 0 || symbol.section >= elf.sections.len() {
+        fail Invalid { why: "missing section for .debug_line relocation" }
+    }
+    let section = elf.sections[symbol.section]
+    let value = bounded(symbol.value.to_i64()+r.addend,0,section.size.to_i64())?.to_u64()
+    if r.offset+4 > elf.sections[r.section].size { fail Invalid { why: "truncated .debug_line relocation" } }
+    if (section.flags & 4) != 0 {
+        if map.origins.lookup(r.offset) is .Some(_) { fail Invalid { why: "duplicate line address relocation" } }
+        map.origins.insert(r.offset,symbol.section)
+    } else if section.name != ".debug_line_str" && section.name != ".debug_str" {
+        fail Invalid { why: "unexpected line relocation target '${section.name}'" }
+    }
+    patch32(mut data,r.offset,value)?
+}
+
+fn translate_ranges(unit: Unit, raw: SourceMap) -> SourceMap fails { Invalid } {
+    let result = SourceMap {}
+    let files = Map.new<str,u64>()
+    for original in raw.ranges {
+        let row = original
+        let section = row.first.section
+        if section == 0 { fail Invalid { why: "missing relocation for DW_LNE_set_address" } }
+        let h = unit.elf.sections[section]
+        if (h.flags & 2) == 0 { continue }
+        if row.end > h.size { fail Invalid { why: "source range exceeds ${h.name}" } }
+        let path = raw.paths[row.first.file]
+        if files.lookup(path) is .Some(index) { row.first.file = index }
+        else {
+            row.first.file = result.paths.len()
+            files.insert(path,row.first.file)
+            result.paths.push(path.clone())
+        }
+        row.first.address += unit.starts[section]
+        row.end += unit.starts[section]
+        result.ranges.push(row)
+    }
+    result
+}
+
+fn unit_lines(mut out: Vec<u8>, unit: Unit, bytes: Vec<u8>) fails { Invalid } {
+    let data: Vec<u8> = []
+    let c = line_input(unit.elf,bytes,mut data,".debug_line")?
+    if c.end == 0 { return }
+    let strings = DwarfStrings {
+        line: line_input(unit.elf,bytes,mut data,".debug_line_str")?
+        debug: line_input(unit.elf,bytes,mut data,".debug_str")?
+    }
+    let map = SourceMap {}
+    for r in unit.elf.relocations {
+        if unit.elf.sections[r.section].name == ".debug_line" { relocate_line(mut data,mut map,unit.elf,r)? }
+    }
+    read_programs(mut map,data,mut c,strings)?
+    let lines = translate_ranges(unit,map)?
+    let _ = write_lines(mut out,lines)?
+}
+
+fn append_linked_lines(mut parts: Vec<Part>, plan: Plan, inputs: Vec<Input>) fails { Invalid } {
+    let part = Part { name: ".debug_line" }
+    for unit in plan.units {
+        try { unit_lines(mut part.data,unit,inputs[unit.source].bytes)? }
+        catch { Invalid { why } => fail Invalid { why: "${unit.path}: $why" } }
+    }
+    if part.data.len() > 0 { parts.push(move part) }
+}

@@ -1,0 +1,36 @@
+namespace kestrel
+
+fn debug_object(name: str, src: str) -> Input fails { Invalid } {
+    Input { path: "$name.o", bytes: assembly_object(src,"$name.s")? }
+}
+
+test "Line relocation respects archive extraction and GC even at address zero" {
+    let startup = debug_object("boot",".globl start\nstart: call work\nebreak")?
+    let work = debug_object("worker",".section .text.dead\nnop\n.section .text.work\n.globl work\nwork: ret")?
+    let dead = debug_object("unused",".globl unused\nunused: ret")?
+    let lib = Input { path: "lib.a", bytes: archive([work,dead])? }
+    let options = LinkOptions { debug_lines: true, collect: true }
+    let image = link_selected([startup,lib],0,"start",options)?
+    let text = line_listing(image)?
+    assert text.contains("0x00000000 0x00000008 S boot.s:2:0")
+    assert text.contains("0x0000000c 0x00000010 S worker.s:5:0")
+    assert !text.contains("worker.s:2:") && !text.contains("unused")
+    let d = debugger(image)?
+    assert command(mut d,"break-line worker.s,5")?.contains("<work>")
+    assert command(mut d,"continue")?.starts_with("breakpoint")
+    assert command(mut d,"step-line")?.contains("boot.s:3:0")
+}
+
+test "Unsupported line relocation fails only when debug data requested" {
+    let obj = debug_object("bad",".globl start\nstart: ebreak")?
+    let elf = read_elf(obj.bytes)?
+    for h in elf.sections {
+        if h.name == ".rela.debug_line" { obj.bytes[h.offset+4] = 37 }
+    }
+    let _ = link_executable([obj],0,"start")?
+    let msg = try {
+        let _ = link_selected([obj],0,"start",LinkOptions { debug_lines: true })?
+        ""
+    } catch { Invalid { why } => why }
+    assert msg.contains("bad.o: unsupported .debug_line relocation 37")
+}

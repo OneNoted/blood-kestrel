@@ -2,6 +2,7 @@ namespace kestrel
 
 @derive(Copy)
 struct Location {
+    section: u64 = 0
     address: u64 = 0
     file: u64 = 1
     line: i64 = 1
@@ -16,6 +17,7 @@ struct LineRange {
 }
 
 struct SourceMap {
+    origins: Map<u64,u64> = Map.new<u64,u64>()
     path_bytes: u64 = 0
     paths: Vec<str> = []
     ranges: Vec<LineRange> = []
@@ -47,12 +49,15 @@ fn line_op(mut state: Location, header: LineHeader, bytes: Vec<u8>, mut c: Curso
     false
 }
 
-fn extended_line(mut state: Location, mut header: LineHeader, bytes: Vec<u8>, mut c: Cursor) -> bool fails { Invalid } {
+fn extended_line(map: SourceMap,mut state: Location, mut header: LineHeader, bytes: Vec<u8>, mut c: Cursor) -> bool fails { Invalid } {
     let len = uleb(bytes,mut c)?
     let start = take(mut c,len)?
     let args = Cursor { pos: start, end: start+len }
     let op = dwarf_uint(bytes,mut args,1)?
-    if op == 2 { state.address = dwarf_uint(bytes,mut args,4)? }
+    if op == 2 {
+        state.section = map.origins.lookup(args.pos) ?? 0u64
+        state.address = dwarf_uint(bytes,mut args,4)?
+    }
     else if op == 3 {
         if header.version >= 5 || header.files.len() >= 65536 || !legacy_file(mut header,bytes,mut args)? {
             fail Invalid { why: "invalid DW_LNE_define_file" }
@@ -71,9 +76,10 @@ fn interpret_lines(mut map: SourceMap, bytes: Vec<u8>, mut unit: Cursor, tables:
     while unit.pos < unit.end {
         let op = dwarf_uint(bytes,mut unit,1)?
         if op == 0 {
-            if !extended_line(mut state,mut header,bytes,mut unit)? { continue }
+            if !extended_line(map,mut state,mut header,bytes,mut unit)? { continue }
         } else if !line_op(mut state,header,bytes,mut unit,op)? { continue }
         if pending {
+            if previous.section != state.section { fail Invalid { why: "line sequence crosses section boundary" } }
             if previous.address > state.address { fail Invalid { why: "line sequence runs backwards" } }
             if previous.address < state.address {
                 if map.ranges.len() >= 262144 { fail Invalid { why: "too many line records" } }
@@ -97,6 +103,15 @@ fn interpret_lines(mut map: SourceMap, bytes: Vec<u8>, mut unit: Cursor, tables:
     for file in header.files { map.paths.push(file.clone()) }
 }
 
+fn read_programs(mut map: SourceMap, bytes: Vec<u8>, mut c: Cursor, tables: DwarfStrings) fails { Invalid } {
+    while c.pos < c.end {
+        let size = dwarf_uint(bytes,mut c,4)?
+        let start = take(mut c,size)?
+        let unit = Cursor { pos: start, end: start+size }
+        interpret_lines(mut map,bytes,mut unit,tables)?
+    }
+}
+
 fn read_lines(bytes: Vec<u8>, elf: Elf) -> SourceMap fails { Invalid } {
     if elf.kind != 2 { fail Invalid { why: "line lookup requires an executable" } }
     let map = SourceMap {}
@@ -105,12 +120,7 @@ fn read_lines(bytes: Vec<u8>, elf: Elf) -> SourceMap fails { Invalid } {
         if h.name != ".debug_line" { continue }
         if h.kind != 1 || (h.flags & 2048) != 0 { fail Invalid { why: "expected uncompressed .debug_line" } }
         let c = Cursor { pos: h.offset, end: h.offset+h.size }
-        while c.pos < c.end {
-            let size = dwarf_uint(bytes,mut c,4)?
-            let start = take(mut c,size)?
-            let unit = Cursor { pos: start, end: start+size }
-            interpret_lines(mut map,bytes,mut unit,tables)?
-        }
+        read_programs(mut map,bytes,mut c,tables)?
     }
     map
 }
