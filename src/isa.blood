@@ -1,0 +1,43 @@
+namespace kestrel
+
+struct Encoding {
+    name: str
+    base: u64
+    form: str
+}
+
+fn encodings() -> Vec<Encoding> {
+    let table: Vec<Encoding> = []
+    let ops = ["add","sll","slt","sltu","xor","srl","or","and"]
+    for i in 0..8 {
+        table.push(Encoding { name: ops[i].clone(), base: 0x33 | (i << 12), form: "R" })
+    }
+    table.push(Encoding { name: "sub", base: 0x40000033, form: "R" })
+    table.push(Encoding { name: "sra", base: 0x40005033, form: "R" })
+    table
+}
+
+pub fn encode(text: str) -> u64 fails { Invalid } {
+    let line = parse_line(text)?
+    for op in encodings() {
+        if op.name != line.name { continue }
+        arity(line,3)?
+        let rd = reg(line.args[0])?
+        let rs1 = reg(line.args[1])?
+        let rs2 = reg(line.args[2])?
+        return op.base | (rd << 7) | (rs1 << 15) | (rs2 << 20)
+    }
+    fail Invalid { why: "unknown instruction '${line.name}'" }
+}
+
+pub fn disassemble(word: u64) -> str fails { Invalid } {
+    if word > 4294967295 { fail Invalid { why: "instruction exceeds 32 bits" } }
+    for op in encodings() {
+        if (word & 0xfe00707f) != op.base { continue }
+        let rd = (word >> 7) & 31
+        let rs1 = (word >> 15) & 31
+        let rs2 = (word >> 20) & 31
+        return "${op.name} x$rd, x$rs1, x$rs2"
+    }
+    fail Invalid { why: "unknown instruction word ${hex(word)}" }
+}
