@@ -80,3 +80,6 @@ run = "python tools/waves.py"
 
 [tasks.expressions]
 run = "python tools/expressions.py"
+
+[tasks.archives]
+run = "python tools/archives.py"
