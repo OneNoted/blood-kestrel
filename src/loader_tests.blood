@@ -33,3 +33,31 @@ test "loader rejects overlapping, oversized or dynamic memory maps" {
     } catch { Invalid { why } => why }
     assert message == "dynamic executables are unsupported"
 }
+
+test "byte and halfword writes alias the same little-endian word" {
+    let mem = load(firmware("ret\n.data\n.word 0")?)?
+    let address = mem.entry+4
+    write_data(mut mem,address,4,0x11223344)?
+    write_data(mut mem,address+1,1,0x55)?
+    write_data(mut mem,address+2,2,0xaabb)?
+    assert read_data(mem,address,4)? == 0xaabb5544
+    assert fetch(mem,mem.entry)? == 0x8067
+}
+
+test "failed writes are atomic and carry distinct causes" {
+    let mem = load(firmware("ret\n.data\n.byte 5,6,7")?)?
+    let address = mem.entry+4
+    for target in [mem.entry,address,address+1,address+8] {
+        let code = try {
+            write_data(mut mem,target,4,0)?
+            0u64
+        } catch { Fault { cause, value, why } => cause }
+        assert code == (if target == address+1 { 6u64 } else { 7u64 })
+    }
+    assert read_data(mem,address,2)? == 0x605
+    let cause = try {
+        let _ = fetch(mem,address)?
+        99u64
+    } catch { Fault { cause, value, why } => cause }
+    assert cause == 1
+}
