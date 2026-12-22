@@ -73,3 +73,30 @@ test "unmapped loads bypass watchpoints" {
     let _ = command(mut d,"watch r,0,4")?
     assert command(mut d,"continue")?.contains("cause=5")
 }
+test "next respects compact nested calls and breaks inside the callee" {
+    let d = debugger(firmware("c.jal outer\nc.ebreak\nouter: c.mv s0,ra\nc.jal inner\nc.jr s0\ninner: c.li a0,9\nc.jr ra")?)?
+    let _ = command(mut d,"break inner")?
+    assert command(mut d,"next")?.contains("breakpoint")
+    let bt = command(mut d,"bt")?
+    assert bt.contains("#2 0x80000000 <start> call 0x80000004 <outer>")
+    assert command(mut d,"finish")?.contains("0x80000008")
+    assert command(mut d,"finish")?.contains("0x80000002")
+    assert d.stack.len() == 0 && d.cpu.regs[10] == 9
+}
+
+test "next waits for recursive returns even with a shared successor" {
+    let source = "la sp,top\nli a0,4\njal ra,recur\nebreak\nrecur: addi a0,a0,-1\nbeqz a0,done\naddi sp,sp,-4\nsw ra,0(sp)\njal ra,recur\nlw ra,0(sp)\naddi sp,sp,4\ndone: ret\n.bss\n.zero 16\ntop:"
+    let d = debugger(firmware(source)?)?
+    let _ = command(mut d,"step 3")?
+    assert command(mut d,"next 50")?.contains("0x80000010")
+    assert d.stack.len() == 0 && d.cpu.regs[10] == 0
+}
+
+test "trap frame ends on mret even when a handler changes mepc" {
+    let source = "la a0,handler\ncsrw mtvec,a0\necall\nebreak\nhandler: csrr a1,mepc\naddi a1,a1,4\ncsrw mepc,a1\nmret"
+    let d = debugger(firmware(source)?)?
+    let _ = command(mut d,"until handler")?
+    assert command(mut d,"bt")?.contains("trap")
+    assert command(mut d,"finish")?.contains("0x80000010")
+    assert d.stack.len() == 0
+}

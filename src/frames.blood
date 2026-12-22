@@ -1,0 +1,41 @@
+namespace kestrel
+
+@derive(Copy)
+struct Frame {
+    caller: u64
+    target: u64
+    successor: u64
+    trap: bool
+}
+
+fn trace_frames(mut d: Debugger, pc: u64, retired: bool) {
+    if !d.stack_ok || (!retired && d.cpu.control.waiting) { return }
+    let word = d.cpu.last.word
+    let opcode = word & 127
+    let jump = opcode == 0x6f || opcode == 0x67
+    let rd = (word >> 7) & 31
+    if !retired || (jump && (rd == 1 || rd == 5)) {
+        if d.stack.len() >= 256 { d.stack_ok = false; return }
+        let successor = if retired { (pc+d.cpu.last.size) & 0xffffffff } else { pc }
+        d.stack.push(Frame { caller: pc, target: d.cpu.pc, successor: successor, trap: !retired })
+        return
+    }
+    if d.stack.len() == 0 { return }
+    let frame = d.stack[d.stack.len()-1]
+    let mret = word == 0x30200073
+    if frame.trap && mret { let _ = d.stack.pop(); return }
+    if !frame.trap && opcode == 0x67 && rd == 0 && frame.successor == d.cpu.pc {
+        let _ = d.stack.pop()
+    }
+}
+
+fn backtrace(d: Debugger) -> str {
+    let output = "#0 ${identify(d,d.cpu.pc)}"
+    if !d.stack_ok { return "$output\ncall history exceeded 256 frames" }
+    for i in 0..d.stack.len() {
+        let frame = d.stack[d.stack.len()-i-1]
+        let label = if frame.trap { "trap" } else { "call" }
+        output.push("\n#${i+1} ${identify(d,frame.caller)} $label ${identify(d,frame.target)}")
+    }
+    output
+}

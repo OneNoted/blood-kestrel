@@ -48,8 +48,9 @@ fn breakpoint_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
     "break at ${identify(d,address)}"
 }
 
-fn advance_debugger(mut d: Debugger, limit: u64, destination: u64, stepping: bool) -> str {
-    let skip = d.resume || stepping
+fn advance_debugger(mut d: Debugger, limit: u64, destination: u64, mode: str) -> str {
+    let skip = d.resume || mode == "step" || mode == "next" || mode == "finish"
+    let depth = d.stack.len()
     d.resume = false
     for i in 0..limit+1 {
         if (i > 0 || !skip) && is_breakpoint(d,d.cpu.pc) {
@@ -57,7 +58,13 @@ fn advance_debugger(mut d: Debugger, limit: u64, destination: u64, stepping: boo
             return paused(d,"breakpoint")
         }
         if d.cpu.pc == destination { return paused(d,"reached target") }
+        if i > 0 && (mode == "next" || mode == "finish") {
+            if !d.stack_ok { return paused(d,"call history exceeded 256 frames") }
+            if d.stack.len() < depth || (mode == "next" && d.stack.len() == depth) { return paused(d,mode) }
+        }
         if i == limit { break }
+        let pc = d.cpu.pc
+        let before = d.cpu.retired
         try { cycle(mut d.cpu)? }
         catch {
             Fault { cause, value, why } => {
@@ -66,15 +73,18 @@ fn advance_debugger(mut d: Debugger, limit: u64, destination: u64, stepping: boo
             },
         }
         d.ticks += 1
+        trace_frames(mut d,pc,d.cpu.retired != before)
         if matches_watch(d) {
             return paused(d,"watch ${transfer_description(d.cpu.access)} from ${identify(d,d.cpu.access.pc)}")
         }
     }
-    paused(d,if stepping { "step" } else { "tick limit" })
+    paused(d,if mode == "step" { "step" } else { "tick limit" })
 }
 
 fn resume_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
     let step = line.name == "step"
+    if line.name == "finish" && d.stack.len() == 0 { fail Invalid { why: "no active call or trap" } }
+    if (line.name == "next" || line.name == "finish") && !d.stack_ok { fail Invalid { why: "call history exceeded 256 frames" } }
     let destination: u64 = 4294967296
     let index: u64 = 0
     if line.name == "until" {
@@ -84,5 +94,5 @@ fn resume_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
         index = 1
     }
     let limit = debug_limit(line,index,if step { 1u64 } else { 100000u64 })?
-    advance_debugger(mut d,limit,destination,step)
+    advance_debugger(mut d,limit,destination,line.name)
 }

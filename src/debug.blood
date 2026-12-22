@@ -1,6 +1,8 @@
 namespace kestrel
 
 pub struct Debugger {
+    stack: Vec<Frame> = []
+    stack_ok: bool = true
     watches: Vec<Watch> = []
     breaks: Vec<u64> = []
     resume: bool = false
@@ -45,6 +47,8 @@ pub fn command(mut d: Debugger, text: str) -> str fails { Invalid } {
     let source = strip_comment(text)
     if source == "" { return "" }
     let line = parse_line(source)?
+    if line.name == "bt" { arity(line,0)?; return backtrace(d) }
+    if line.name == "next" || line.name == "finish" { return resume_command(mut d,line)? }
     if line.name == "watch" || line.name == "unwatch" { return watch_command(mut d,line)? }
     if line.name == "break" || line.name == "clear" { return breakpoint_command(mut d,line)? }
     if line.name == "continue" || line.name == "step" || line.name == "until" { return resume_command(mut d,line)? }
