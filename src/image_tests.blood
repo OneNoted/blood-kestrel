@@ -1,0 +1,33 @@
+namespace kestrel
+
+test "image ranges normalize disordered payloads and flatten with a selected fill" {
+    let image = Firmware {}
+    append_payload(mut image,12,[4,5])?
+    append_payload(mut image,9,[1])?
+    append_payload(mut image,11,[3])?
+    finalize_image(mut image)?
+    assert image.ranges.len() == 2 && image.ranges[1].size == 3
+    let bytes = flatten(image,9,0xff)?
+    assert bytes.len() == 5 && bytes[0] == 1 && bytes[1] == 255 && bytes[4] == 5
+}
+
+test "sparse image keeps distant bytes without allocating their address gap" {
+    let image = Firmware {}
+    append_payload(mut image,0xffffffff,[9])?
+    append_payload(mut image,0,[1])?
+    finalize_image(mut image)?
+    assert image_map(image).contains("0xffffffff..0xffffffff")
+    let rejected = try {
+        let _ = flatten(image,0,0)?
+        false
+    } catch { Invalid { why } => why.contains("window") }
+    assert rejected
+}
+
+test "ELF image maps physical ranges and skips BSS" {
+    let src = ".global _start\n_start: ebreak\n.data\n.balign 16\n.byte 2,3\n.bss\n.zero 40"
+    let bytes = flash_executable([input_object("a",src)?],board(TEST_BOARD)?)?
+    let image = read_image(bytes)?
+    assert image.data.len() == 6 && image.ranges[1].dest == 0x08000010
+    assert image.entry == 0x08000000 && image.has_entry
+}

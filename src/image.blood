@@ -1,0 +1,90 @@
+namespace kestrel
+
+@derive(Copy)
+struct Payload {
+    source: u64
+    dest: u64
+    size: u64
+}
+
+pub struct Firmware {
+    entry: u64 = 0
+    has_entry: bool = false
+    data: Vec<u8> = []
+    ranges: Vec<Payload> = []
+}
+
+fn append_payload(mut image: Firmware, address: u64, bytes: Vec<u8>) fails { Invalid } {
+    if bytes.len() == 0 { return }
+    if address > 4294967295 || address+bytes.len() > 4294967296 {
+        fail Invalid { why: "payload exceeds 32-bit addresses" }
+    }
+    if image.data.len()+bytes.len() > 16777216 { fail Invalid { why: "image exceeds 16 MiB" } }
+    let count = image.ranges.len()
+    if count > 0 {
+        let last = image.ranges[count-1]
+        if last.dest+last.size == address {
+            image.ranges[count-1].size += bytes.len()
+            image.data.push_bytes(bytes)
+            return
+        }
+    }
+    if count >= 65536 { fail Invalid { why: "too many separate image ranges" } }
+    image.ranges.push(Payload { source: image.data.len(), dest: address, size: bytes.len() })
+    image.data.push_bytes(bytes)
+}
+
+fn finalize_image(mut image: Firmware) fails { Invalid } {
+    if image.ranges.len() == 0 { fail Invalid { why: "image contains no load bytes" } }
+    if image.ranges.len() == 1 { return }
+    image.ranges.sort_by_key(|r: Payload| -> u64 { r.dest })
+    let end: u64 = 0
+    let sorted = Firmware {}
+    for r in image.ranges {
+        if r.dest < end { fail Invalid { why: "overlapping flash payloads at ${hex(r.dest)}" } }
+        append_payload(mut sorted,r.dest,image.data.slice(r.source,r.source+r.size))?
+        end = r.dest+r.size
+    }
+    image.data = move sorted.data
+    image.ranges = move sorted.ranges
+}
+
+fn elf_payloads(bytes: Vec<u8>, entry: u64) -> Firmware fails { Invalid } {
+    let image = Firmware { entry: entry, has_entry: true }
+    let base = read32(bytes,28)?
+    let count = read16(bytes,44)?
+    for i in 0..count {
+        let at = base+i*32
+        if read32(bytes,at)? != 1 { continue }
+        let source = read32(bytes,at+4)?
+        let physical = read32(bytes,at+12)?
+        let size = read32(bytes,at+16)?
+        if size == 0 { continue }
+        span(bytes,source,size,"ELF payload")?
+        append_payload(mut image,physical,bytes.slice(source,source+size))?
+    }
+    finalize_image(mut image)?
+    image
+}
+
+pub fn read_image(bytes: Vec<u8>) -> Firmware fails { Invalid } {
+    let mem = load(bytes)?
+    elf_payloads(bytes,mem.entry)?
+}
+
+pub fn flatten(image: Firmware, base: u64, fill: u8) -> Vec<u8> fails { Invalid } {
+    let bytes: Vec<u8> = []
+    for r in image.ranges {
+        if r.dest < base || r.dest-base+r.size > 16777216 { fail Invalid { why: "flat span outside 16 MiB window" } }
+        fill_bank(mut bytes,r.dest-base,fill)
+        bytes.push_bytes(image.data.slice(r.source,r.source+r.size))
+    }
+    bytes
+}
+
+pub fn image_map(image: Firmware) -> str {
+    let start = if image.has_entry { hex(image.entry) } else { "unspecified" }
+    let text = "entry $start bytes ${image.data.len()} ranges ${image.ranges.len()}"
+    for r in image.ranges { text.push("\n${hex(r.dest)}..${hex(r.dest+r.size-1)} size ${r.size}") }
+    text
+}
