@@ -47,3 +47,20 @@ test "Intel record diagnostics cover checksum, count, entry duplication and misp
         assert bad
     }
 }
+test "Motorola data width and optional record counts normalize across S1 S2 and S3" {
+    let a = motorola_image("S0030000FC\nS104001041AA\nS5030001FB\nS9030010EC")?
+    let b = motorola_image("S20501001041A8\nS604000001FA\nS804010010EA")?
+    let c = motorola_image("S3060100001041A7\nS70501000010E9")?
+    assert a.entry == 16 && b.entry == 0x10010 && c.entry == 0x1000010
+    assert a.data[0] == 65 && b.data[0] == 65 && c.data[0] == 65
+}
+
+test "S-record parser rejects inconsistent control records with otherwise valid checksums" {
+    for s in ["S5030002FA","S804010010EA","S0030000FC","S20501001041A8","S104001041AB"] {
+        let rejected = try {
+            let _ = motorola_image("S104001041AA\n$s\nS9030010EC")?
+            false
+        } catch { Invalid { why } => why.contains("line 2") }
+        assert rejected
+    }
+}
