@@ -78,3 +78,7 @@ Use `image-map`, `convert`, `compare` and `run-image` on static RV32 ELF, Intel 
 ## Timed I/O
 
 Run `mise run beacon` for a GPIO and PWM demo that produces `build/beacon.vcd`. The [walkthrough](docs/releases/v0.11.0.md) explains the waveform. See [GPIO registers and bench syntax](docs/io.md) to drive your own firmware, or `mise run waves` for a timing comparison.
+
+## Expressions and local labels
+
+See the [dispatch table example](examples/dispatch.s) and [assembler expression guide](docs/releases/v0.12.0.md) for numeric labels, named constants, arithmetic, origin padding and label differences. Run `mise run expressions` to compare against LLVM.
