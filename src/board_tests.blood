@@ -24,3 +24,24 @@ test "board checks range collisions, reserved devices and alignment" {
         assert rejected
     }
 }
+test "split placement includes load padding and absolute startup symbols" {
+    let source = ".global _start\n_start: ret\n.rodata\n.byte 5\n.data\n.balign 16\n.word 123\n.bss\n.balign 8\n.zero 10"
+    let input = input_object("a",source)?
+    let text = flash_map([input],board(TEST_BOARD)?)?
+    assert text.contains("flash 20/262144 bytes")
+    assert text.contains("ram static 32 heap 61408 stack 4096 bytes")
+    assert text.contains(".data run 0x20000000 load 0x08000010 size 4")
+    assert text.contains("0x20000012 __bss_end") && text.contains("0x20010000 __stack_top")
+}
+
+test "split placement refuses flash and stack overflow and boundary overrides" {
+    let b = board("flash 0,16\nram 0x1000,64\nstack 32\nentry start")?
+    for suffix in [".data\n.zero 13",".bss\n.zero 33",".globl __stack_top\n__stack_top: nop"] {
+        let input = input_object("a",".globl start\nstart: ret\n$suffix")?
+        let rejected = try {
+            let _ = flash_map([input],b)?
+            false
+        } catch { Invalid { why } => why.contains("overflow") || why.contains("reserved") }
+        assert rejected
+    }
+}

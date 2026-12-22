@@ -12,6 +12,7 @@ struct Unit {
 }
 
 struct Block {
+    physical: u64 = 0
     name: str
     flags: u64
     address: u64 = 0
@@ -72,15 +73,15 @@ fn place_block(mut plan: Plan, index: u64, cursor: u64) -> u64 fails { Invalid }
             if pos > 4294967296 { fail Invalid { why: "linked image exceeds 32-bit addresses" } }
         }
     }
+    plan.blocks[index].physical = start
     plan.blocks[index].address = start
     plan.blocks[index].align = align
     plan.blocks[index].size = pos-start
     pos
 }
 
-fn link_plan(inputs: Vec<Input>, base: u64) -> Plan fails { Invalid } {
+fn collect_inputs(inputs: Vec<Input>) -> Plan fails { Invalid } {
     if inputs.len() == 0 { fail Invalid { why: "no input objects" } }
-    if base > 4294967295 || base%4 != 0 { fail Invalid { why: "expected a word-aligned RV32 base address" } }
     let plan = Plan {}
     plan.blocks.push(Block { name: ".text", flags: 6 })
     plan.blocks.push(Block { name: ".rodata", flags: 2 })
@@ -93,6 +94,12 @@ fn link_plan(inputs: Vec<Input>, base: u64) -> Plan fails { Invalid } {
             plan.units.push(move unit)
         } catch { Invalid { why } => fail Invalid { why: "${input.path}: $why" } }
     }
+    plan
+}
+
+fn link_plan(inputs: Vec<Input>, base: u64) -> Plan fails { Invalid } {
+    if base > 4294967295 || base%4 != 0 { fail Invalid { why: "expected a word-aligned RV32 base address" } }
+    let plan = collect_inputs(inputs)?
     let pos = base
     for i in 0..4 {
         pos = place_block(mut plan,i,pos)?
