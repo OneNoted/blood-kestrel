@@ -1,0 +1,35 @@
+namespace kestrel
+
+fn firmware(source: str) -> Vec<u8> fails { Invalid } {
+    let input = input_object("test.o",".globl start\nstart:\n$source")?
+    link_executable([input],0x80000000,"start")?
+}
+
+test "loader maps bare program headers and zero initializes BSS" {
+    let image = firmware("ebreak\n.bss\n.zero 16")?
+    patch32(mut image,32,0)?
+    patch32(mut image,48,0)?
+    let mem = load(image)?
+    assert mem.regions.len() == 2
+    assert mem.regions[1].data.len() == 16 && mem.regions[1].data[15] == 0
+    assert segments(image)?.contains("0x80000000 r-x file 4 memory 4")
+}
+
+test "loader rejects overlapping, oversized or dynamic memory maps" {
+    let bytes = firmware("ebreak\n.bss\n.zero 16")?
+    for at in [24u64,28u64,56u64,68u64,72u64,80u64,92u64] {
+        let bad = bytes.clone()
+        patch32(mut bad,at,if at == 92 { 0x80000000u64 } else { 0xffffffffu64 })?
+        let rejected = try {
+            let _ = load(bad)?
+            false
+        } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+    patch32(mut bytes,84,3)?
+    let message = try {
+        let _ = load(bytes)?
+        ""
+    } catch { Invalid { why } => why }
+    assert message == "dynamic executables are unsupported"
+}

@@ -1,6 +1,6 @@
 namespace kestrel
 
-const USAGE: str = "usage: kestrel link BASE ENTRY OUTPUT.elf INPUT.o ...\n       kestrel link-bin BASE OUTPUT.bin INPUT.o ...\n       kestrel link-map BASE INPUT.o ...\n       kestrel inspect INPUT.elf\n       kestrel obj INPUT.s OUTPUT.o\n       kestrel asm INPUT.s OUTPUT.bin [BASE]\n       kestrel map INPUT.s [BASE]\n       kestrel dis INPUT.bin\n       kestrel encode 'INSTRUCTION'\n       kestrel decode WORD"
+const USAGE: str = "usage: kestrel segments INPUT.elf\n       kestrel link BASE ENTRY OUTPUT.elf INPUT.o ...\n       kestrel link-bin BASE OUTPUT.bin INPUT.o ...\n       kestrel link-map BASE INPUT.o ...\n       kestrel inspect INPUT.elf\n       kestrel obj INPUT.s OUTPUT.o\n       kestrel asm INPUT.s OUTPUT.bin [BASE]\n       kestrel map INPUT.s [BASE]\n       kestrel dis INPUT.bin\n       kestrel encode 'INSTRUCTION'\n       kestrel decode WORD"
 
 pub fn main() -> u8 {
     provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.os.Libc } {
@@ -28,6 +28,10 @@ pub fn main() -> u8 {
                 }
                 let text = link_map(inputs,unsigned(args[1])?)?
                 std.sys.Stdio.println(text.trim())
+                return 0
+            }
+            if args.len() == 2 && args[0] == "segments" {
+                std.sys.Stdio.println(segments(std.sys.Fs.read(args[1])?)?)
                 return 0
             }
             if args.len() == 2 && args[0] == "inspect" {

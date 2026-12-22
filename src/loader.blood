@@ -1,0 +1,79 @@
+namespace kestrel
+
+pub struct Region {
+    address: u64
+    flags: u64
+    initialized: u64
+    data: Vec<u8>
+}
+
+pub struct Memory {
+    entry: u64
+    regions: Vec<Region> = []
+}
+
+fn map_load(mut mem: Memory, bytes: Vec<u8>, at: u64) fails { Invalid } {
+    let pos = read32(bytes,at+4)?
+    let start = read32(bytes,at+8)?
+    let file_size = read32(bytes,at+16)?
+    let size = read32(bytes,at+20)?
+    let flags = read32(bytes,at+24)?
+    let align = read32(bytes,at+28)?
+    span(bytes,pos,file_size,"load segment")?
+    if file_size > size || start+size > 4294967296 { fail Invalid { why: "invalid segment size" } }
+    if align > 1 && ((align & (align-1)) != 0 || pos%align != start%align) {
+        fail Invalid { why: "invalid segment alignment" }
+    }
+    if size == 0 { return }
+    let total = size
+    for existing in mem.regions {
+        let end = existing.address+existing.data.len()
+        if existing.address < start+size && start < end { fail Invalid { why: "overlapping load segments" } }
+        total += existing.data.len()
+    }
+    if total > 16777216 { fail Invalid { why: "load exceeds 16 MiB" } }
+    let data = bytes.slice(pos,pos+file_size)
+    while data.len() < size { data.push(0) }
+    mem.regions.push(Region { address: start, flags: flags, initialized: file_size, data: move data })
+}
+
+pub fn load(bytes: Vec<u8>) -> Memory fails { Invalid } {
+    let elf = read_elf(bytes)?
+    if elf.kind != 2 || elf.flags != 0 { fail Invalid { why: "expected static uncompressed RV32 ILP32 executable" } }
+    let mem = Memory { entry: elf.entry }
+    let pos = read32(bytes,28)?
+    let count = read16(bytes,44)?
+    if pos < 52 || count == 0 || count > 128 || read16(bytes,42)? != 32 {
+        fail Invalid { why: "invalid program header table" }
+    }
+    span(bytes,pos,count*32,"program header table")?
+    for i in 0..count {
+        let at = pos+i*32
+        let kind = read32(bytes,at)?
+        if kind == 2 || kind == 3 { fail Invalid { why: "dynamic executables are unsupported" } }
+        if kind == 1 { map_load(mut mem,bytes,at)? }
+    }
+    for region in mem.regions {
+        if (region.flags & 1) != 0 && elf.entry%4 == 0 && elf.entry >= region.address && elf.entry+4 <= region.address+region.data.len() {
+            return mem
+        }
+    }
+    fail Invalid { why: "entry is outside aligned executable memory" }
+}
+
+fn permissions(flags: u64) -> str {
+    let p = ""
+    p.push(if (flags & 4) != 0 { "r" } else { "-" })
+    p.push(if (flags & 2) != 0 { "w" } else { "-" })
+    p.push(if (flags & 1) != 0 { "x" } else { "-" })
+    p
+}
+
+pub fn segments(bytes: Vec<u8>) -> str fails { Invalid } {
+    let mem = load(bytes)?
+    let text = "entry ${hex(mem.entry)}"
+    for r in mem.regions {
+        text.push("\n${hex(r.address)} ${permissions(r.flags)} file ${r.initialized} memory ${r.data.len()}")
+    }
+    text
+}
