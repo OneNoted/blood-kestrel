@@ -11,3 +11,19 @@ test "compressed arithmetic sign extends and selects the right register bank" {
     assert expand_compact(0x157d)?.word == encode("addi a0,a0,-1")?
     assert expand_compact(0x8c65)?.word == encode("and s0,s0,s1")?
 }
+
+test "LLVM compact memory and stack displacements expand exactly" {
+    assert expand_compact(0x0068)?.word == encode("addi a0,sp,12")?
+    assert expand_compact(0x7139)?.word == encode("addi sp,sp,-64")?
+    assert expand_compact(0x42d2)?.word == encode("lw t0,20(sp)")?
+    assert expand_compact(0xdfaa)?.word == encode("sw a0,252(sp)")?
+    assert expand_compact(0x5c6c)?.word == encode("lw a1,124(s0)")?
+    assert expand_compact(0xd11c)?.word == encode("sw a5,32(a0)")?
+}
+
+test "LLVM compact control displacements cover signed split fields" {
+    assert expand_compact(0xdb79)?.word == encode("beq a4,zero,-42")?
+    assert expand_compact(0xe0b5)?.word == encode("bne s1,zero,100")?
+    assert expand_compact(0xb575)?.word == encode("jal zero,-340")?
+    assert expand_compact(0x2015)?.word == encode("jal ra,36")?
+}

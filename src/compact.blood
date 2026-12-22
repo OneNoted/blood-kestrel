@@ -52,7 +52,13 @@ fn expand_compact(h: u64) -> Compact fails { Invalid } {
     let rd = (h >> 7) & 31
     let low = (h >> 2) & 31
     let high = (h >> 12) & 1
+    if quadrant == 0 && code == 0 { return stack_adjust(h,true)? }
+    if (quadrant == 0 || quadrant == 2) && (code == 2 || code == 6) {
+        return compact_memory(h,code == 2,quadrant == 2)?
+    }
     if quadrant == 1 {
+        if code == 1 || code >= 5 { return compact_control(h,code)? }
+        if code == 3 && rd == 2 { return stack_adjust(h,false)? }
         let signed = sign((high << 5) | low,6)
         if code == 0 || code == 2 {
             if h == 1 { return Compact { word: 19, text: "c.nop" } }
