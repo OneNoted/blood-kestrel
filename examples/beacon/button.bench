@@ -7,8 +7,10 @@ send 60,"?"
 drive 100,1,1
 check 100,1,1
 check 125,256,256
+seen 125,"?+"
 send 130,"!"
 drive 180,1,0
 check 180,1,0
 check 205,256,0
+seen 205,"?+!-"
 send 220,".\n"

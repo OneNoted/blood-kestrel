@@ -31,6 +31,7 @@ def read_wave(path):
 
 
 def verify(wave):
+    assert max(wave) == 280
     state, serial = {}, bytearray()
     for tick in range(281):
         state.update(wave.get(tick, {}))

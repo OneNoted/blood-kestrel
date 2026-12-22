@@ -74,3 +74,7 @@ Run `mise run alerts` for a cold boot of a small C sensor program. Read the [boa
 ## Programmer images
 
 Use `image-map`, `convert`, `compare` and `run-image` on static RV32 ELF, Intel HEX or Motorola S-record firmware. The [image guide](docs/releases/v0.10.0.md) covers physical addresses, entry records and gap fill. Run `mise run images` with LLVM and GNU objcopy for exchange tests.
+
+## Timed I/O
+
+Run `mise run beacon` for a GPIO and PWM demo that produces `build/beacon.vcd`. The [walkthrough](docs/releases/v0.11.0.md) explains the waveform. See [GPIO registers and bench syntax](docs/io.md) to drive your own firmware, or `mise run waves` for a timing comparison.
