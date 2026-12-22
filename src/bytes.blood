@@ -1,0 +1,12 @@
+namespace kestrel
+
+fn emit32(mut bytes: Vec<u8>, word: u64) {
+    for k in 0..4 { bytes.push(((word >> (8*k)) & 255).to_u8()) }
+}
+
+fn read32(bytes: Vec<u8>, at: u64) -> u64 fails { Invalid } {
+    if at > bytes.len() || bytes.len()-at < 4 { fail Invalid { why: "truncated word at byte $at" } }
+    let word: u64 = 0
+    for k in 0..4 { word = word | (bytes[at+k].to_u64() << (8*k)) }
+    word
+}

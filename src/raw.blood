@@ -1,0 +1,34 @@
+namespace kestrel
+
+fn strip_comment(text: str) -> str {
+    let split = text.split_once("#") ?? return text.trim()
+    split.before.trim()
+}
+
+pub fn assemble(source: str) -> Vec<u8> fails { Invalid } {
+    let out: Vec<u8> = []
+    let n: u64 = 0
+    for text in source.split("\n") {
+        n += 1
+        let line = strip_comment(text)
+        if line == "" { continue }
+        try {
+            emit32(mut out,encode(line)?)
+        } catch { Invalid { why } => fail Invalid { why: "line $n: $why" } }
+    }
+    out
+}
+
+pub fn listing(bytes: Vec<u8>) -> str fails { Invalid } {
+    let out = ""
+    let i: u64 = 0
+    while i < bytes.len() {
+        let word = read32(bytes,i)?
+        try {
+            out.push(disassemble(word)?)
+            out.push("\n")
+        } catch { Invalid { why } => fail Invalid { why: "byte $i: $why" } }
+        i += 4
+    }
+    out
+}
