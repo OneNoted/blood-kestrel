@@ -23,6 +23,7 @@ fn identify(d: Debugger, address: u64) -> str {
 
 fn lookup_register(d: Debugger, name: str) -> u64 fails { Invalid, Fault } {
     if name == "pc" { return d.cpu.pc }
+    if name.starts_with("gpio.") || name.starts_with("pwm.") { return peripheral_register(d.cpu,name)? }
     if name.starts_with("csr.") {
         let id = csr_id(name[4..name.len()])?
         return csr_read(d.cpu.control,id,id)?

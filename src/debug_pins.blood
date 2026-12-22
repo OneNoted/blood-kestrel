@@ -1,0 +1,47 @@
+namespace kestrel
+
+@derive(Copy)
+struct PinPattern {
+    mask: u64 = 0
+    value: u64 = 0
+}
+
+fn pin_pattern(mask: str, value: str) -> PinPattern fails { Invalid } {
+    let pattern = PinPattern { mask: unsigned(mask)?, value: unsigned(value)? }
+    if (pattern.mask & pattern.value) != pattern.value { fail Invalid { why: "pin value sets bits outside mask" } }
+    pattern
+}
+
+fn drive_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
+    arity(line,2)?
+    let pattern = pin_pattern(line.args[0],line.args[1])?
+    drive(mut d.cpu,pattern.mask,pattern.value)
+    "external=${hex(d.cpu.gpio.external)} pins=${hex(pins(d.cpu))}"
+}
+
+fn expect_pins(cpu: Machine, mask: u64, expected: u64) fails { Invalid } {
+    let actual = pins(cpu) & mask
+    if actual != expected {
+        fail Invalid { why: "expected pins ${hex(expected)}, got ${hex(actual)} under mask ${hex(mask)}" }
+    }
+}
+
+fn peripheral_register(cpu: Machine, name: str) -> u64 fails { Invalid, Fault } {
+    if name == "gpio.pins" { return gpio_read(cpu,0)? }
+    if name == "gpio.direction" { return gpio_read(cpu,4)? }
+    if name == "gpio.output" { return gpio_read(cpu,8)? }
+    if name == "gpio.rising" { return gpio_read(cpu,24)? }
+    if name == "gpio.falling" { return gpio_read(cpu,28)? }
+    if name == "gpio.pending" { return gpio_read(cpu,32)? }
+    if name == "gpio.enable" { return gpio_read(cpu,36)? }
+    if name == "gpio.external" { return gpio_read(cpu,40)? }
+    if name == "pwm.enable" { return pwm_read(cpu,0)? }
+    if name == "pwm.period" { return pwm_read(cpu,4)? }
+    if name == "pwm.duty" { return pwm_read(cpu,8)? }
+    if name == "pwm.mask" { return pwm_read(cpu,12)? }
+    if name == "pwm.phase" { return pwm_read(cpu,16)? }
+    if name == "pwm.live_period" { return pwm_read(cpu,20)? }
+    if name == "pwm.live_duty" { return pwm_read(cpu,24)? }
+    if name == "pwm.live_mask" { return pwm_read(cpu,28)? }
+    fail Invalid { why: "unknown peripheral register '$name'" }
+}

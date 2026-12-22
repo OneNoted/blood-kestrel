@@ -74,3 +74,25 @@ test "LCOV distinguishes unvisited branch sites from zero outcomes" {
     assert report.contains("BRDA:3,4,0,-\nBRDA:3,4,1,-")
     assert report.contains("BRF:4\nBRH:1")
 }
+test "Debugger drives external pins, observes latch state and rejects invalid patterns" {
+    let d = debugger(firmware("nop\nebreak")?)?
+    gpio_write(mut d.cpu,4,8)?
+    gpio_write(mut d.cpu,24,1)?
+    let log = debug_script(mut d,"drive 15,13\nexpect pins,15,5\nregs gpio.output,gpio.external\nexpect gpio.pending,1")?
+    assert log.contains("gpio.external=0x0000000d") && d.ticks == 0
+    let bad = try { let _ = command(mut d,"drive 1,3")?; false } catch { Invalid { why } => why.contains("mask") }
+    assert bad && pins(d.cpu) == 5 && d.cpu.gpio.pending == 1
+}
+
+test "Masked pin run control can stop on PWM edges during wait" {
+    let d = debugger(firmware("wfi")?)?
+    gpio_write(mut d.cpu,4,8)?
+    pwm_write(mut d.cpu,4,5)?
+    pwm_write(mut d.cpu,8,2)?
+    pwm_write(mut d.cpu,12,8)?
+    pwm_write(mut d.cpu,0,1)?
+    let log = debug_script(mut d,"until-pins 8,8\nexpect pwm.live_duty,2\nuntil-pins 8,0,3\nexpect pwm.phase,2")?
+    assert d.ticks == 3 && d.cpu.retired == 1 && log.contains("pins=0x00000008")
+    assert command(mut d,"until-pins 8,0")?.contains("ticks=3")
+    assert command(mut d,"until-pins 8,8,2")?.contains("tick limit")
+}

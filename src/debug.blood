@@ -59,6 +59,8 @@ pub fn command(mut d: Debugger, text: str) -> str fails { Invalid } {
     if line.name == "source" || line.name == "break-line" || line.name == "step-line" { return source_command(mut d,line)? }
     if line.name == "stack" { return stack_command(mut d,line)? }
     if line.name == "trace" { return recent(d,line)? }
+    if line.name == "drive" { return drive_command(mut d,line)? }
+    if line.name == "until-pins" { return resume_command(mut d,line)? }
     if line.name == "send" {
         arity(line,1)?
         let pending = string_bytes(line.args[0])?

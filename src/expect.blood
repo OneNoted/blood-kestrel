@@ -15,6 +15,12 @@ fn expect_uart(actual: Vec<u8>, expected: Vec<u8>) fails { Invalid } {
 fn expect_command(d: Debugger, line: Line) -> str fails { Invalid, Fault } {
     if line.args.len() < 2 { fail Invalid { why: "expected a subject and an expected value" } }
     let subject = line.args[0]
+    if subject == "pins" {
+        arity(line,3)?
+        let pattern = pin_pattern(line.args[1],line.args[2])?
+        expect_pins(d.cpu,pattern.mask,pattern.value)?
+        return "ok pins"
+    }
     let memory = subject == "word" || subject == "byte" || subject == "half"
     arity(line,if memory { 3u64 } else { 2u64 })?
     let arg = line.args[line.args.len()-1]

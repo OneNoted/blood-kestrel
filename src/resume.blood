@@ -49,7 +49,7 @@ fn breakpoint_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
     "break at ${identify(d,address)}"
 }
 
-fn advance_debugger(mut d: Debugger, limit: u64, destination: u64, mode: str) -> str {
+fn advance_debugger(mut d: Debugger, limit: u64, destination: u64, mode: str, pattern: PinPattern) -> str {
     let skip = d.resume || mode == "step" || mode == "next" || mode == "finish" || mode == "step-line"
     let initial = lookup_line(d.lines,d.cpu.pc)
     let depth = d.stack.len()
@@ -58,6 +58,10 @@ fn advance_debugger(mut d: Debugger, limit: u64, destination: u64, mode: str) ->
         if (i > 0 || !skip) && is_breakpoint(d,d.cpu.pc) {
             d.resume = true
             return paused(mut d,"breakpoint","breakpoint")
+        }
+        if mode == "until-pins" && (pins(d.cpu) & pattern.mask) == pattern.value {
+            let levels = pins(d.cpu)
+            return paused(mut d,"pins","pins=${hex(levels)}")
         }
         if d.cpu.pc == destination { return paused(mut d,"target","reached target") }
         if i > 0 && mode == "step-line" {
@@ -100,6 +104,12 @@ fn resume_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
     if (line.name == "next" || line.name == "finish") && !d.stack_ok { fail Invalid { why: "call history exceeded 256 frames" } }
     let destination: u64 = 4294967296
     let index: u64 = 0
+    let pattern = PinPattern {}
+    if line.name == "until-pins" {
+        if line.args.len() < 2 { fail Invalid { why: "until-pins requires mask,value" } }
+        pattern = pin_pattern(line.args[0],line.args[1])?
+        index = 2
+    }
     if line.name == "until" {
         if line.args.len() == 0 { fail Invalid { why: "until requires a target" } }
         destination = debug_address(d,line.args[0])?
@@ -107,5 +117,5 @@ fn resume_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
         index = 1
     }
     let limit = debug_limit(line,index,if step { 1u64 } else { 100000u64 })?
-    advance_debugger(mut d,limit,destination,line.name)
+    advance_debugger(mut d,limit,destination,line.name,pattern)
 }

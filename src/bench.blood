@@ -4,8 +4,7 @@ fn stimulate(mut cpu: Machine, e: Stimulus) fails { Invalid } {
     if e.action == "seen" { expect_uart(cpu.serial,e.bytes)?; return }
     if e.action == "drive" { drive(mut cpu,e.mask,e.value); return }
     if e.action == "send" { receive(mut cpu,e.bytes)?; return }
-    let actual = pins(cpu) & e.mask
-    if actual != e.value { fail Invalid { why: "expected pins ${hex(e.value)}, got ${hex(actual)} under mask ${hex(e.mask)}" } }
+    expect_pins(cpu,e.mask,e.value)?
 }
 
 fn bench_tick(mut cpu: Machine, tick: u64) -> bool fails { Invalid } {

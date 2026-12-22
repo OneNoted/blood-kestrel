@@ -56,9 +56,9 @@ fn schedule_line(mut s: Schedule, line: Line, n: u64) fails { Invalid } {
     let event = Stimulus { line: n, tick: tick, action: name.clone() }
     if serial { event.bytes = string_bytes(line.args[1])? }
     else {
-        event.mask = unsigned(line.args[1])?
-        event.value = unsigned(line.args[2])?
-        if (event.mask & event.value) != event.value { fail Invalid { why: "pin value sets bits outside mask" } }
+        let pattern = pin_pattern(line.args[1],line.args[2])?
+        event.mask = pattern.mask
+        event.value = pattern.value
     }
     s.events.push(move event)
 }
