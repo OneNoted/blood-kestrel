@@ -70,3 +70,7 @@ After `mise run hello`, run `mise run run -- debug build/hello.elf examples/hell
 ## Flash and RAM
 
 Run `mise run alerts` for a cold boot of a small C sensor program. Read the [board guide](docs/releases/v0.9.0.md) to link firmware with separate storage and runtime addresses and check startup initialization and stack use. Run `mise run board` for LLD comparisons.
+
+## Programmer images
+
+Use `image-map`, `convert`, `compare` and `run-image` on static RV32 ELF, Intel HEX or Motorola S-record firmware. The [image guide](docs/releases/v0.10.0.md) covers physical addresses, entry records and gap fill. Run `mise run images` with LLVM and GNU objcopy for exchange tests.
