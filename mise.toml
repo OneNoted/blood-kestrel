@@ -28,3 +28,9 @@ run = "python tools/objects.py"
 
 [tasks.linker]
 run = "python tools/linker.py"
+
+[tasks.hello]
+run = "python tools/hello.py"
+
+[tasks.simulator]
+run = "python tools/simulator.py"

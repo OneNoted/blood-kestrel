@@ -13,6 +13,10 @@ mise run test
 mise run run -- --help
 ```
 
+## Run firmware
+
+With Clang targeting RV32, run `mise run hello`. Kestrel assembles the startup and arithmetic code, links the C program and runs it. Expect `Sum of squares = 204`. The [simulator guide](docs/releases/v0.5.0.md) covers segment permissions, serial output and machine stops. Check arithmetic and ELF interoperability with `mise run simulator`.
+
 ## From source to words
 
 ```sh
