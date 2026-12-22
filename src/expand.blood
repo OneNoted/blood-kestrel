@@ -7,6 +7,8 @@ struct SourceRow {
 }
 
 struct Expansion {
+    macros: Map<str,Macro> = Map.new<str,Macro>()
+    invocations: u64 = 0
     module: Module
     capture: bool
     listing: str = ""
@@ -52,6 +54,19 @@ fn repeat_count(m: Module, row: SourceRow) -> u64 fails { Invalid } {
 fn expand_one(mut state: Expansion, rows: Vec<SourceRow>, i: u64, end: u64, depth: u64) -> u64 fails { Invalid } {
     let row = rows[i]
     spend(mut state,row.text.len()+1)?
+    if row.op == ".macro" { return define_macro(mut state,rows,i,end)? }
+    if row.op == ".endm" { fail Invalid { why: "unexpected .endm" } }
+    if row.op == ".purgem" {
+        let line = parse_line(row.text)?
+        arity(line,1)?
+        if state.macros.lookup(line.args[0]) is .None { fail Invalid { why: "macro not defined" } }
+        let _ = state.macros.remove(line.args[0])
+        return i+1
+    }
+    if state.macros.lookup(row.op) is .Some(m) {
+        invoke(mut state,m,row,depth)?
+        return i+1
+    }
     if condition_op(row.op) { return expand_condition(mut state,rows,i,end,depth)? }
     if row.op == ".else" || row.op == ".elseif" || row.op == ".endif" {
         fail Invalid { why: "unexpected ${row.op}" }
@@ -95,7 +110,7 @@ fn process_source(source: str, capture: bool) -> Expansion fails { Invalid } {
     for text in source.split("\n") {
         n += 1
         let code = strip_comment(text)
-        if code != "" { rows.push(source_row(code,n)) }
+        append_rows(mut rows,code,n)
     }
     let state = Expansion { module: new_module(), capture: capture }
     expand_range(mut state,rows,0,rows.len(),0)?

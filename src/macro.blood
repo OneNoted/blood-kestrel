@@ -1,0 +1,98 @@
+namespace kestrel
+
+struct Parameter {
+    name: str
+    fallback: str = ""
+}
+
+struct Macro {
+    name: str
+    params: Vec<Parameter> = []
+    body: Vec<SourceRow> = []
+}
+
+fn parameter_named(m: Macro, name: str) -> u64 {
+    for i in 0..m.params.len() {
+        if m.params[i].name == name { return i }
+    }
+    m.params.len()
+}
+
+fn macro_parameter(text: str) -> Parameter fails { Invalid } {
+    let name = text.clone()
+    let fallback = ""
+    if text.split_once("=") is .Some(pair) {
+        name = pair.before.trim()
+        fallback = pair.after.trim()
+        if fallback == "" { fail Invalid { why: "empty default for '$name'" } }
+    } else if text.ends_with(":req") { name = text[0..text.len()-4].trim() }
+    validate_name(name)?
+    Parameter { name: name, fallback: fallback }
+}
+
+fn define_macro(mut state: Expansion, rows: Vec<SourceRow>, begin: u64, limit: u64) -> u64 fails { Invalid } {
+    let stop = block_end(rows,begin,limit,".macro",".endm")?
+    let text = rows[begin].text
+    let declaration = parse_line(text[6..text.len()].trim())?
+    let name = declaration.name
+    validate_name(name)?
+    if name.starts_with(".") { fail Invalid { why: "macro names cannot begin with a dot" } }
+    if state.macros.lookup(name) is .Some(_) { fail Invalid { why: "duplicate macro '$name'" } }
+    let m = Macro { name: name.clone() }
+    for arg in declaration.args {
+        let p = macro_parameter(arg)?
+        if parameter_named(m,p.name) != m.params.len() { fail Invalid { why: "duplicate parameter '${p.name}'" } }
+        m.params.push(move p)
+    }
+    for i in begin+1..stop {
+        if rows[i].op == ".macro" { fail Invalid { why: "nested macro definition" } }
+        m.body.push(rows[i].clone())
+    }
+    state.macros.insert(name,move m)
+    stop+1
+}
+
+fn bind_parameters(m: Macro, call: Line) -> Map<str,str> fails { Invalid } {
+    let values = Map.new<str,str>()
+    let positional: u64 = 0
+    let keywords = false
+    for arg in call.args {
+        let name = ""
+        let value = arg.clone()
+        if arg.contains("=") && !arg.starts_with("\"") {
+            let pair = arg.split_once("=") ?? fail Invalid { why: "expected a keyword" }
+            name = pair.before.trim()
+            value = pair.after.trim()
+            keywords = true
+            if parameter_named(m,name) == m.params.len() { fail Invalid { why: "unknown parameter '$name'" } }
+        } else {
+            if keywords { fail Invalid { why: "positional argument after keyword" } }
+            if positional >= m.params.len() { fail Invalid { why: "too many arguments to '${m.name}'" } }
+            name = m.params[positional].name.clone()
+            positional += 1
+        }
+        if values.lookup(name) is .Some(_) { fail Invalid { why: "repeated argument '$name'" } }
+        if value == "" { fail Invalid { why: "empty argument '$name'" } }
+        values.insert(name,value)
+    }
+    for p in m.params {
+        if values.lookup(p.name) is .Some(_) { continue }
+        if p.fallback == "" { fail Invalid { why: "missing argument '${p.name}' to '${m.name}'" } }
+        values.insert(p.name,p.fallback)
+    }
+    values
+}
+
+fn invoke(mut state: Expansion, m: Macro, row: SourceRow, depth: u64) fails { Invalid } {
+    let values = bind_parameters(m,parse_line(row.text)?)?
+    let id = state.invocations
+    state.invocations += 1
+    let body: Vec<SourceRow> = []
+    for line in m.body {
+        let text = try { interpolate(line.text,values,id)? }
+                   catch { Invalid { why } => fail Invalid { why: "line ${line.line}: $why" } }
+        spend(mut state,text.len())?
+        append_rows(mut body,text,line.line)
+    }
+    expand_range(mut state,body,0,body.len(),depth+1)?
+}

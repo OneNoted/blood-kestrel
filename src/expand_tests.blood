@@ -37,3 +37,27 @@ test "malformed conditional boundaries are diagnosed" {
         assert rejected
     }
 }
+test "macros bind defaults and keywords while keeping labels unique per invocation" {
+    let source = ".macro delay reg:req, count=2\nli \\reg,\\count\nloop\\@: addi \\reg,\\reg,-1\nbnez \\reg,loop\\@\n.endm\nstart_here: delay a0\ndelay count=3, reg=a1\nebreak"
+    let cpu = boot(firmware(source)?)?
+    assert run_until(mut cpu,32).cause == 3 && cpu.retired == 12
+    assert cpu.regs[10] == 0 && cpu.regs[11] == 0
+    assert expand(source)?.contains("loop1:")
+}
+
+test "nested macros support token boundaries and preserve string escapes" {
+    let source = ".macro part n\nfield\\n\\()_end: .byte \\n\n.endm\n.macro pair value\npart \\value\n.ascii \"a\\t\"\n.endm\npair 2\n.purgem pair"
+    let bytes = assemble(source)?
+    assert bytes.len() == 3 && bytes[0] == 2 && bytes[2] == 9
+    assert symbol_map(source,0)?.contains("field2_end")
+}
+
+test "macro binding and recursion errors include invocation lines" {
+    for invocation in ["emit", "emit 1,x=2", "emit z=3", "emit 1,2", "emit x=1,2"] {
+        let msg = try { let _ = expand(".macro emit x\n.byte \\x\n.endm\n$invocation")?; "" } catch { Invalid { why } => why }
+        assert msg.contains("line 4")
+    }
+    let bad = try { let _ = expand(".macro loop\nloop\n.endm\nloop")?; false }
+              catch { Invalid { why } => why.contains("nesting") }
+    assert bad
+}

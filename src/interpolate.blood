@@ -1,0 +1,46 @@
+namespace kestrel
+
+fn append_rows(mut rows: Vec<SourceRow>, text: str, line: u64) {
+    let tail = text.trim()
+    loop {
+        let pos: u64 = 0
+        while pos < tail.len() && name_byte(tail.byte(pos)) { pos += 1 }
+        if pos == 0 { break }
+        while pos < tail.len() && (tail.byte(pos) == 32 || tail.byte(pos) == 9) { pos += 1 }
+        if pos == tail.len() || tail.byte(pos) != 58 { break }
+        rows.push(source_row(tail[0..pos+1],line))
+        tail = tail[pos+1..tail.len()].trim()
+    }
+    if tail != "" { rows.push(source_row(tail,line)) }
+}
+
+fn interpolate(text: str, values: Map<str,str>, id: u64) -> str fails { Invalid } {
+    let out = ""
+    let pos: u64 = 0
+    let start: u64 = 0
+    let quoted = false
+    while pos < text.len() {
+        let ch = text.byte(pos)
+        if ch == 34 { quoted = !quoted }
+        if ch != 92 { pos += 1; continue }
+        if pos+1 == text.len() { fail Invalid { why: "trailing macro escape" } }
+        let next = text.byte(pos+1)
+        if next == 92 || next == 34 { pos += 2; continue }
+        out.push(text[start..pos])
+        pos += 1
+        if next == '@' { out.push("$id"); pos += 1 }
+        else if next == '(' && pos+1 < text.len() && text.byte(pos+1) == ')' { pos += 2 }
+        else {
+            let begin = pos
+            while pos < text.len() && name_byte(text.byte(pos)) { pos += 1 }
+            let name = text[begin..pos]
+            if values.lookup(name) is .Some(arg) { out.push(arg) }
+            else if quoted { out.push(text[begin-1..pos]) }
+            else { fail Invalid { why: "unknown macro argument '$name'" } }
+        }
+        if out.len() > 1048576 { fail Invalid { why: "expanded line exceeds 1 MiB" } }
+        start = pos
+    }
+    out.push(text[start..text.len()])
+    out
+}
