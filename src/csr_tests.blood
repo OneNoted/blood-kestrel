@@ -21,3 +21,26 @@ test "CSR addresses and immediates have independent field bounds" {
         assert bad
     }
 }
+
+test "CSR atomic swaps, sets and clears return previous values" {
+    let cpu = boot(firmware("li a0,255\ncsrrw a0,mscratch,a0\ncsrrci a1,mscratch,7\ncsrrsi a2,mscratch,2\ncsrr a3,mscratch\nrdcycle a4\nrdinstret a5")?)?
+    assert run_until(mut cpu,7).cause == 256
+    assert cpu.regs[10] == 0 && cpu.regs[11] == 255
+    assert cpu.regs[12] == 248 && cpu.regs[13] == 250
+    assert cpu.regs[14] == 5 && cpu.regs[15] == 6
+}
+
+test "read only CSR writes check source register number, even with zero value" {
+    let cpu = boot(firmware("csrr a0,mhartid\ncsrrs a1,cycle,t0")?)?
+    let stop = run_until(mut cpu,5)
+    assert stop.cause == 2 && cpu.retired == 1 && cpu.regs[11] == 0
+}
+
+test "64 bit counters wrap across low and high halves" {
+    let cpu = boot(firmware("rdcycle a0\nrdcycleh a1\nrdtimeh a2")?)?
+    cpu.control.cycles = 0xffffffff
+    cpu.control.time = 0xffffffffffffffff
+    let _ = run_until(mut cpu,3)
+    assert cpu.regs[10] == 0xffffffff && cpu.regs[11] == 1
+    assert cpu.regs[12] == 0 && cpu.control.time == 2
+}

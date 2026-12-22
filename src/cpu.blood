@@ -1,6 +1,7 @@
 namespace kestrel
 
 pub struct Machine {
+    control: Control = Control {}
     serial: Vec<u8> = []
     mem: Memory
     pc: u64
@@ -45,6 +46,8 @@ pub fn step(mut cpu: Machine) fails { Fault } {
         next = target_address(a,sign(word >> 20,12),true)?
     } else if opcode == 15 && (code == 0 || code == 1) {
         rd = 0
+    } else if opcode == 0x73 && code != 0 {
+        value = csr_access(mut cpu.control,word,code,a)?
     } else if word == 0x00100073 {
         fail Fault { cause: 3, value: cpu.pc, why: "breakpoint" }
     } else if word == 0x73 {
@@ -53,4 +56,7 @@ pub fn step(mut cpu: Machine) fails { Fault } {
     if rd != 0 { cpu.regs[rd] = value }
     cpu.pc = next
     cpu.retired += 1
+    cpu.control.cycles = next_counter(cpu.control.cycles)
+    cpu.control.time = next_counter(cpu.control.time)
+    cpu.control.instret = next_counter(cpu.control.instret)
 }
