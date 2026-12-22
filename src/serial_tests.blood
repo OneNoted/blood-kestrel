@@ -1,0 +1,30 @@
+namespace kestrel
+
+test "receiver tracks byte availability even for embedded zeros" {
+    let cpu = boot(firmware("ebreak")?)?
+    receive(mut cpu,[0,255])?
+    assert bus_load(mut cpu,0x10000005,1)? == 0x61
+    assert bus_load(mut cpu,0x10000000,1)? == 0
+    receive(mut cpu,[33])?
+    assert bus_load(mut cpu,0x10000000,1)? == 255
+    assert bus_load(mut cpu,0x10000000,1)? == 33
+    assert bus_load(mut cpu,0x10000005,1)? == 0x60
+}
+
+test "external UART interrupts remain pending until the queue drains" {
+    let cpu = boot(firmware("nop")?)?
+    cpu.control.vector = 0x4001
+    cpu.control.configured = true
+    cpu.control.status = 0x1808
+    cpu.control.enable = 0x888
+    cpu.control.software = true
+    cpu.control.compare = 0
+    receive(mut cpu,[65,66])?
+    bus_store(mut cpu,0x10000001,1,1)?
+    cycle(mut cpu)?
+    assert cpu.pc == 0x402c && cpu.control.cause == 0x8000000b
+    let _ = bus_load(mut cpu,0x10000000,1)?
+    assert pending_bits(cpu.control) == 0x888
+    let _ = bus_load(mut cpu,0x10000000,1)?
+    assert pending_bits(cpu.control) == 0x88
+}

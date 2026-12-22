@@ -1,0 +1,49 @@
+namespace kestrel
+
+pub struct Serial {
+    input: Vec<u8> = []
+    position: u64 = 0
+    enable: bool = false
+}
+
+fn refresh_serial(mut cpu: Machine) {
+    cpu.control.external = cpu.uart.enable && cpu.uart.position < cpu.uart.input.len()
+}
+
+pub fn receive(mut cpu: Machine, bytes: Vec<u8>) fails { Invalid } {
+    let uart = cpu.uart
+    let size = uart.input.len()-uart.position+bytes.len()
+    if size > 1048576 { fail Invalid { why: "serial input exceeds 1 MiB" } }
+    let pending = uart.input.slice(uart.position,uart.input.len())
+    pending.push_bytes(bytes)
+    cpu.uart.input = move pending
+    cpu.uart.position = 0
+    refresh_serial(mut cpu)
+}
+
+fn serial_read(mut cpu: Machine, address: u64) -> u64 fails { Fault } {
+    if address == 0x10000000 {
+        if cpu.uart.position == cpu.uart.input.len() { return 0 }
+        let v = cpu.uart.input[cpu.uart.position]
+        cpu.uart.position += 1
+        refresh_serial(mut cpu)
+        return v.to_u64()
+    }
+    if address == 0x10000001 { return flag(cpu.uart.enable) }
+    if address == 0x10000005 { return 0x60 | flag(cpu.uart.position < cpu.uart.input.len()) }
+    fail Fault { cause: 5, value: address, why: "unknown UART register" }
+}
+
+fn serial_store(mut cpu: Machine, address: u64, size: u64, value: u64) fails { Fault } {
+    if address == 0x10000001 && size == 1 {
+        cpu.uart.enable = (value & 1) != 0
+        refresh_serial(mut cpu)
+        return
+    }
+    if address == 0x10000000 && size == 1 {
+        if cpu.serial.len() >= 1048576 { fail Fault { cause: 7, value: address, why: "serial output exceeds 1 MiB" } }
+        cpu.serial.push((value & 255).to_u8())
+        return
+    }
+    write_data(mut cpu.mem,address,size,value)?
+}

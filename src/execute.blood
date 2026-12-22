@@ -17,11 +17,11 @@ fn taken(word: u64, code: u64, a: u64, b: u64) -> bool fails { Fault } {
     fail illegal(word)
 }
 
-fn load_register(cpu: Machine, word: u64, code: u64, a: u64) -> u64 fails { Fault } {
+fn load_register(mut cpu: Machine, word: u64, code: u64, a: u64) -> u64 fails { Fault } {
     if code == 3 || code > 5 { fail illegal(word) }
     let size = 1u64 << (code & 3)
     let target = wrap32(a.to_i64()+sign(word >> 20,12))
-    let value = bus_load(cpu,target,size)?
+    let value = bus_load(mut cpu,target,size)?
     if code < 2 { return wrap32(sign(value,8*size)) }
     value
 }

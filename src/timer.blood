@@ -4,17 +4,19 @@ fn device_address(start: u64, end: u64) -> bool {
     if start < 0x02000004 && end > 0x02000000 { return true }
     if start < 0x02004008 && end > 0x02004000 { return true }
     if start < 0x0200c000 && end > 0x0200bff8 { return true }
-    start < 0x10000001 && end > 0x10000000
+    start < 0x10000008 && end > 0x10000000
 }
 
 fn pending_bits(c: Control) -> u64 {
     let mask: u64 = 0
+    if c.external { mask = mask | 2048 }
     if c.software { mask = mask | 8 }
     if c.time >= c.compare { mask = mask | 128 }
     mask
 }
 
-fn bus_load(cpu: Machine, address: u64, size: u64) -> u64 fails { Fault } {
+fn bus_load(mut cpu: Machine, address: u64, size: u64) -> u64 fails { Fault } {
+    if address >= 0x10000000 && address < 0x10000008 && size == 1 { return serial_read(mut cpu,address)? }
     if size == 4 {
         if address == 0x02000000 { return flag(cpu.control.software) }
         if address == 0x02004000 { return cpu.control.compare & 0xffffffff }
@@ -41,7 +43,7 @@ fn service_interrupt(mut cpu: Machine) -> bool fails { Fault } {
     if ready != 0 {
         cpu.control.waiting = false
         if (cpu.control.status & 8) != 0 {
-            let code: u64 = if (ready & 8) != 0 { 3 } else { 7 }
+            let code: u64 = if (ready & 2048) != 0 { 11 } else if (ready & 8) != 0 { 3 } else { 7 }
             if !cpu.control.configured {
                 fail Fault { cause: 0x80000000 | code, value: 0, why: "interrupt without a handler" }
             }

@@ -1,13 +1,5 @@
 namespace kestrel
 
-fn serial_store(mut cpu: Machine, address: u64, size: u64, value: u64) fails { Fault } {
-    if address == 0x10000000 && size == 1 {
-        if cpu.serial.len() >= 1048576 { fail Fault { cause: 7, value: address, why: "serial output exceeds 1 MiB" } }
-        cpu.serial.push((value & 255).to_u8())
-        return
-    }
-    write_data(mut cpu.mem,address,size,value)?
-}
 
 pub fn run_until(mut cpu: Machine, limit: u64) -> Fault {
     for tick in 0..limit {

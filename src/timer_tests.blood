@@ -41,5 +41,5 @@ test "timer compare handles carry and split reads" {
     assert pending_bits(cpu.control) == 0
     cycle(mut cpu)?
     assert pending_bits(cpu.control) == 128
-    assert bus_load(cpu,0x0200bffc,4)? == 1 && bus_load(cpu,0x0200bff8,4)? == 0
+    assert bus_load(mut cpu,0x0200bffc,4)? == 1 && bus_load(mut cpu,0x0200bff8,4)? == 0
 }

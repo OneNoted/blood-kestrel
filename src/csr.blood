@@ -4,6 +4,7 @@ pub struct Control {
     configured: bool = false
     status: u64 = 0x1800
     enable: u64 = 0
+    external: bool = false
     software: bool = false
     waiting: bool = false
     compare: u64 = 0xffffffffffffffff
@@ -52,7 +53,7 @@ fn csr_read(c: Control, address: u64, word: u64) -> u64 fails { Fault } {
 
 fn csr_write(mut c: Control, address: u64, value: u64, word: u64) fails { Fault } {
     if address == 0x300 { c.status = 0x1800 | (value & 0x88) }
-    else if address == 0x304 { c.enable = value & 0x88 }
+    else if address == 0x304 { c.enable = value & 0x888 }
     else if address == 0x305 { c.vector = value & 0xfffffffd; c.configured = true }
     else if address == 0x340 { c.scratch = value }
     else if address == 0x341 { c.epc = value & 0xfffffffc }
