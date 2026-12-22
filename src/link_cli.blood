@@ -24,17 +24,22 @@ fn archive_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Inval
 fn link_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
     let name = args[0]
     let begin = if name.ends_with("-map") { 2u64 } else if name == "link" { 4u64 } else { 3u64 }
+    let options = link_options(args,mut begin)?
     let inputs = input_files(args,begin)?
     if name.starts_with("flash") {
-        let config = board(std.sys.Fs.read_text(args[1])?)?
-        if name == "flash-map" { std.sys.Stdio.println(flash_map(inputs,config)?.trim()); return }
-        let image = if name == "flash" { flash_executable(inputs,config)? } else { flash_binary(inputs,config)? }
+        let b = board(std.sys.Fs.read_text(args[1])?)?
+        let plan = board_plan(inputs,b,options)?
+        if name == "flash-map" { std.sys.Stdio.println(render_flash_map(plan,b)?.trim()); return }
+        let image = if name == "flash" { emit_executable(plan,inputs,b.flash.base,b.entry)? }
+                    else { link_bytes(plan,inputs,b.flash.base)? }
         std.sys.Fs.write(args[2],image)?
         return
     }
     let base = unsigned(args[1])?
-    if name == "link" { std.sys.Fs.write(args[3],link_executable(inputs,base,args[2])?)? }
-    else if name == "link-bin" { std.sys.Fs.write(args[2],link_binary(inputs,base)?)? }
-    else if name == "link-map" { std.sys.Stdio.println(link_map(inputs,base)?.trim()) }
-    else { std.sys.Stdio.println(link_trace(inputs,base,args[2])?.trim()) }
+    let entry = if name == "link" || name == "link-trace" { args[2].clone() } else { "" }
+    let plan = link_plan(inputs,base,entry,options)?
+    if name == "link" { std.sys.Fs.write(args[3],emit_executable(plan,inputs,base,entry)?)? }
+    else if name == "link-bin" { std.sys.Fs.write(args[2],link_bytes(plan,inputs,base)?)? }
+    else if name == "link-map" { std.sys.Stdio.println(render_link_map(plan).trim()) }
+    else { std.sys.Stdio.println(render_trace(plan,inputs,base,entry)?.trim()) }
 }

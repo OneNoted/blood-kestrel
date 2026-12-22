@@ -104,11 +104,16 @@ fn link_plan(inputs: Vec<Input>, base: u64, entry: str, options: LinkOptions) ->
         if pos-base > 16777216 { fail Invalid { why: "linked image exceeds 16 MiB" } }
     }
     bind_globals(mut plan)?
+    verify_keep(plan,options.keep)?
     plan
 }
 
 pub fn link_map(inputs: Vec<Input>, base: u64) -> str fails { Invalid } {
     let plan = link_plan(inputs,base,"",LinkOptions {})?
+    render_link_map(plan)
+}
+
+fn render_link_map(plan: Plan) -> str {
     let text = extraction_reasons(plan)
     for block in plan.blocks {
         text.push("${hex(block.address)} ${block.name} size ${block.size} align ${block.align}\n")

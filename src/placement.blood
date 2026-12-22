@@ -26,9 +26,9 @@ fn startup_symbols(mut plan: Plan, b: Board) fails { Invalid } {
     boundary(mut plan,"__stack_top",top)?
 }
 
-fn board_plan(inputs: Vec<Input>, b: Board) -> Plan fails { Invalid } {
+fn board_plan(inputs: Vec<Input>, b: Board, options: LinkOptions) -> Plan fails { Invalid } {
     validate_board(b)?
-    let plan = collect_inputs(inputs,b.entry,LinkOptions {})?
+    let plan = collect_inputs(inputs,b.entry,options)?
     let text_end = place_block(mut plan,0,b.flash.base)?
     let fixed_end = place_block(mut plan,1,text_end)?
     let data_end = place_block(mut plan,2,b.ram.base)?
@@ -41,13 +41,17 @@ fn board_plan(inputs: Vec<Input>, b: Board) -> Plan fails { Invalid } {
     let limit = b.flash.base+b.flash.size
     if end > limit { fail Invalid { why: "flash overflow by ${end-limit} bytes" } }
     bind_globals(mut plan)?
+    verify_keep(plan,options.keep)?
     startup_symbols(mut plan,b)?
     let _ = entry_point(plan,b.entry)?
     plan
 }
 
 pub fn flash_map(inputs: Vec<Input>, b: Board) -> str fails { Invalid } {
-    let plan = board_plan(inputs,b)?
+    render_flash_map(board_plan(inputs,b,LinkOptions {})?,b)?
+}
+
+fn render_flash_map(plan: Plan, b: Board) -> str fails { Invalid } {
     let text = "entry ${hex(entry_point(plan,b.entry)?)} ${b.entry}\n"
     text.push(extraction_reasons(plan))
     let data = plan.blocks[2]

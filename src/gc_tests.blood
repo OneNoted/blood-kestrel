@@ -31,3 +31,27 @@ test "collection preserves live errors and rejects unknown roots" {
         assert bad
     }
 }
+test "collection eliminates unreachable RAM before checking board capacity" {
+    let source = ".global _start\n_start: ebreak\n.section .bss.unused\n.zero 128"
+    let inputs = [input_object("a",source)?]
+    let b = board("flash 0,32\nram 0x1000,64\nstack 32\nentry _start")?
+    let plan = board_plan(inputs,b,LinkOptions { collect: true })?
+    let text = render_flash_map(plan,b)?
+    assert text.contains("discard a .bss.unused size 128")
+    assert text.contains("ram static 0 heap 32 stack 32 bytes")
+    let elf = emit_executable(plan,inputs,b.flash.base,b.entry)?
+    let cpu = reset(elf,b)?
+    assert run_until(mut cpu,4).cause == 3
+}
+
+test "link flags require explicit roots for entryless collection and reject orphaned options" {
+    let args = ["link-map","0","--gc-sections","--keep=main","--","a.o"]
+    let index: u64 = 2
+    let opts = link_options(args,mut index)?
+    assert opts.collect && opts.keep[0] == "main" && index == 5
+    for line in ["link-bin 0 a.bin --gc-sections a.o","link-bin 0 a.bin --keep= a.o","link-bin 0 a.bin --keep=main"] {
+        let begin: u64 = 3
+        let rejected = try { let _ = link_options(line.split(" "),mut begin)?; false } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+}

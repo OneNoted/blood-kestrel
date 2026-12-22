@@ -1,0 +1,32 @@
+namespace kestrel
+
+fn link_options(args: Vec<str>, mut begin: u64) -> LinkOptions fails { Invalid } {
+    let options = LinkOptions {}
+    while begin < args.len() {
+        let arg = args[begin]
+        if !arg.starts_with("--") { break }
+        begin += 1
+        if arg == "--" { break }
+        if arg == "--gc-sections" {
+            if options.collect { fail Invalid { why: "duplicate --gc-sections" } }
+            options.collect = true
+        } else if arg.starts_with("--keep=") {
+            let name = arg[7..arg.len()]
+            validate_name(name)?
+            options.keep.push(name)
+        } else { fail Invalid { why: "unknown link option '$arg'" } }
+    }
+    if begin == args.len() { fail Invalid { why: "expected object or archive after options" } }
+    if options.collect && options.keep.len() == 0 && (args[0] == "link-bin" || args[0] == "link-map") {
+        fail Invalid { why: "an entryless link needs --keep=NAME with --gc-sections" }
+    }
+    options
+}
+
+fn verify_keep(plan: Plan, keep: Vec<str>) fails { Invalid } {
+    for name in keep {
+        if find_symbol(plan.definitions,name) == plan.definitions.len() {
+            fail Invalid { why: "missing link root '$name'" }
+        }
+    }
+}
