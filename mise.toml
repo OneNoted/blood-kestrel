@@ -48,3 +48,6 @@ transfusion run -- run build/pulse.elf 800 examples/pulse/message.bin
 
 [tasks.compressed]
 run = "python tools/compressed.py"
+
+[tasks.debug]
+run = "python tools/debug.py"
