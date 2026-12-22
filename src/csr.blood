@@ -4,7 +4,9 @@ pub struct Control {
     configured: bool = false
     status: u64 = 0x1800
     enable: u64 = 0
-    pending: u64 = 0
+    software: bool = false
+    waiting: bool = false
+    compare: u64 = 0xffffffffffffffff
     vector: u64 = 0
     scratch: u64 = 0
     epc: u64 = 0
@@ -37,7 +39,7 @@ fn csr_read(c: Control, address: u64, word: u64) -> u64 fails { Fault } {
     if address == 0x341 { return c.epc }
     if address == 0x342 { return c.cause }
     if address == 0x343 { return c.value }
-    if address == 0x344 { return c.pending }
+    if address == 0x344 { return pending_bits(c) }
     if address == 0xb00 || address == 0xc00 { return c.cycles & 0xffffffff }
     if address == 0xb80 || address == 0xc80 { return c.cycles >> 32 }
     if address == 0xb02 || address == 0xc02 { return c.instret & 0xffffffff }

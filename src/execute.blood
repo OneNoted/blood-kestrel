@@ -21,7 +21,7 @@ fn load_register(cpu: Machine, word: u64, code: u64, a: u64) -> u64 fails { Faul
     if code == 3 || code > 5 { fail illegal(word) }
     let size = 1u64 << (code & 3)
     let target = wrap32(a.to_i64()+sign(word >> 20,12))
-    let value = read_data(cpu.mem,target,size)?
+    let value = bus_load(cpu,target,size)?
     if code < 2 { return wrap32(sign(value,8*size)) }
     value
 }
@@ -29,5 +29,5 @@ fn load_register(cpu: Machine, word: u64, code: u64, a: u64) -> u64 fails { Faul
 fn store_register(mut cpu: Machine, word: u64, code: u64, a: u64, b: u64) fails { Fault } {
     if code > 2 { fail illegal(word) }
     let target = wrap32(a.to_i64()+store_offset(word))
-    serial_store(mut cpu,target,1u64 << code,b)?
+    bus_store(mut cpu,target,1u64 << code,b)?
 }

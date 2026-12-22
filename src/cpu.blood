@@ -46,6 +46,8 @@ pub fn step(mut cpu: Machine) fails { Fault } {
         next = target_address(a,sign(word >> 20,12),true)?
     } else if opcode == 15 && (code == 0 || code == 1) {
         rd = 0
+    } else if word == 0x10500073 {
+        cpu.control.waiting = true
     } else if word == 0x30200073 {
         next = machine_return(mut cpu.control)
     } else if opcode == 0x73 && code != 0 {

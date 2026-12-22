@@ -1,0 +1,55 @@
+namespace kestrel
+
+fn device_address(start: u64, end: u64) -> bool {
+    if start < 0x02000004 && end > 0x02000000 { return true }
+    if start < 0x02004008 && end > 0x02004000 { return true }
+    if start < 0x0200c000 && end > 0x0200bff8 { return true }
+    start < 0x10000001 && end > 0x10000000
+}
+
+fn pending_bits(c: Control) -> u64 {
+    let mask: u64 = 0
+    if c.software { mask = mask | 8 }
+    if c.time >= c.compare { mask = mask | 128 }
+    mask
+}
+
+fn bus_load(cpu: Machine, address: u64, size: u64) -> u64 fails { Fault } {
+    if size == 4 {
+        if address == 0x02000000 { return flag(cpu.control.software) }
+        if address == 0x02004000 { return cpu.control.compare & 0xffffffff }
+        if address == 0x02004004 { return cpu.control.compare >> 32 }
+        if address == 0x0200bff8 { return cpu.control.time & 0xffffffff }
+        if address == 0x0200bffc { return cpu.control.time >> 32 }
+    }
+    read_data(cpu.mem,address,size)?
+}
+
+fn bus_store(mut cpu: Machine, address: u64, size: u64, value: u64) fails { Fault } {
+    if size == 4 {
+        if address == 0x02000000 { cpu.control.software = (value & 1) != 0; return }
+        if address == 0x02004000 { cpu.control.compare = low_half(cpu.control.compare,value); return }
+        if address == 0x02004004 { cpu.control.compare = high_half(cpu.control.compare,value); return }
+        if address == 0x0200bff8 { cpu.control.time = low_half(cpu.control.time,value); return }
+        if address == 0x0200bffc { cpu.control.time = high_half(cpu.control.time,value); return }
+    }
+    serial_store(mut cpu,address,size,value)?
+}
+
+fn service_interrupt(mut cpu: Machine) -> bool fails { Fault } {
+    let ready = pending_bits(cpu.control) & cpu.control.enable
+    if ready != 0 {
+        cpu.control.waiting = false
+        if (cpu.control.status & 8) != 0 {
+            let code: u64 = if (ready & 8) != 0 { 3 } else { 7 }
+            if !cpu.control.configured {
+                fail Fault { cause: 0x80000000 | code, value: 0, why: "interrupt without a handler" }
+            }
+            trap_entry(mut cpu,code,0,true)
+            tick(mut cpu.control)
+            return true
+        }
+    }
+    if cpu.control.waiting { tick(mut cpu.control); return true }
+    false
+}
