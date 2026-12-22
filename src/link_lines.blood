@@ -51,8 +51,9 @@ fn translate_ranges(unit: Unit, raw: SourceMap) -> SourceMap fails { Invalid } {
             files.insert(path,row.first.file)
             result.paths.push(path.clone())
         }
-        row.first.address += unit.starts[section]
-        row.end += unit.starts[section]
+        row.first.address = section_pc(unit,section,row.first.address)
+        row.end = section_pc(unit,section,row.end)
+        if row.end == row.first.address { continue }
         result.ranges.push(row)
     }
     result

@@ -14,7 +14,7 @@ fn image_bytes(plan: Plan, inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Inv
                 if block_index(h)? != group || h.size == 0 { continue }
                 let dest = payload_offset(plan.blocks[group],unit.starts[j],base)
                 while image.len() < dest { image.push(0) }
-                image.push_bytes(inputs[unit.source].bytes.slice(h.offset,h.offset+h.size))
+                append_padded(mut image,inputs[unit.source].bytes,h,unit.padding[j])
             }
         }
         let block = plan.blocks[group]
@@ -30,7 +30,7 @@ fn live_anchors(unit: Unit) -> Map<u64,u64> fails { Invalid } {
     for i in 0..unit.elf.relocations.len() {
         let rel = unit.elf.relocations[i]
         if rel.kind != 23 || (unit.elf.sections[rel.section].flags & 2) == 0 { continue }
-        let pc = unit.starts[rel.section]+rel.offset
+        let pc = section_pc(unit,rel.section,rel.offset)
         if anchors.lookup(pc) is .Some(_) {
             fail Invalid { why: "${unit.path}: duplicate HI20 relocation at ${hex(pc)}" }
         }
@@ -48,11 +48,12 @@ fn anchor_value(plan: Plan, unit: Unit, anchors: Map<u64,u64>, pc: u64) -> u64 f
 
 fn relocate(mut image: Vec<u8>, plan: Plan, unit: Unit, anchors: Map<u64,u64>, base: u64, rel: Relocation) fails { Invalid } {
     let h = unit.elf.sections[rel.section]
-    if (h.flags & 2) == 0 || rel.kind == 0 || rel.kind == 51 { return }
+    if (h.flags & 2) == 0 || rel.kind == 0 || rel.kind == 43 || rel.kind == 51 { return }
     let size: u64 = if rel.kind == 18 || rel.kind == 19 { 8 } else { 4 }
     if rel.kind == 44 || rel.kind == 45 { size = 2 }
     if h.kind == 8 || rel.offset+size > h.size { fail Invalid { why: "relocation exceeds stored section" } }
-    let pc = unit.starts[rel.section]+rel.offset
+    check_relocation_pad(unit.padding[rel.section],rel.offset,size)?
+    let pc = section_pc(unit,rel.section,rel.offset)
     let at = payload_offset(plan.blocks[block_index(h)?],pc,base)
     let target = resolve_symbol(plan,unit,rel.symbol)?
     if rel.kind == 24 || rel.kind == 25 {

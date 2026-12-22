@@ -19,9 +19,10 @@ fn trace_sections(plan: Plan) -> str fails { Invalid } {
                 let h = unit.elf.sections[j]
                 if block_index(h)? != i || h.size == 0 { continue }
                 let start = unit.starts[j]
+                let size = adjusted_offset(unit.padding[j],h.size)
                 if start > cursor { text.push("  ${hex(cursor)} padding ${start-cursor}\n") }
-                text.push("  ${hex(start)} ${unit.path} ${h.name} size ${h.size}\n")
-                cursor = start+h.size
+                text.push("  ${hex(start)} ${unit.path} ${h.name} size $size\n")
+                cursor = start+size
             }
         }
         let end = block.address+block.size

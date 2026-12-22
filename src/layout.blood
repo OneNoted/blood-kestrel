@@ -6,6 +6,7 @@ pub struct Input {
 }
 
 struct Unit {
+    padding: Vec<Padding> = []
     source: u64 = 0
     path: str
     elf: Elf
@@ -73,7 +74,7 @@ fn place_block(mut plan: Plan, index: u64, cursor: u64) -> u64 fails { Invalid }
             if block_index(h)? != index { continue }
             if h.align > 1 { pos = aligned(pos,h.align) }
             plan.units[i].starts[j] = pos
-            pos += h.size
+            pos += adjusted_offset(plan.units[i].padding[j],h.size)
             if pos > 4294967296 { fail Invalid { why: "linked image exceeds 32-bit addresses" } }
         }
     }
@@ -93,6 +94,11 @@ fn collect_inputs(inputs: Vec<Input>, entry: str, options: LinkOptions) -> Plan 
     plan.blocks.push(Block { name: ".bss", flags: 3 })
     select_libraries(mut plan,inputs,entry,options.keep)?
     if options.collect { discard_unreachable(mut plan,entry,options.keep)? }
+    for i in 0..plan.units.len() {
+        let source = plan.units[i].source
+        try { prepare_padding(mut plan.units[i],inputs[source].bytes)? }
+        catch { Invalid { why } => fail Invalid { why: "${plan.units[i].path}: $why" } }
+    }
     plan
 }
 

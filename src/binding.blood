@@ -9,7 +9,10 @@ fn located(unit: Unit, sym: Symbol) -> Symbol fails { Invalid } {
     let group = block_index(h)?
     if group == 4 || sym.value > h.size { fail Invalid { why: "symbol '${sym.name}' outside allocated section" } }
     let result = sym.clone()
-    result.value += unit.starts[sym.section]
+    result.value = section_pc(unit,sym.section,sym.value)
+    if sym.size > 0 && sym.value+sym.size <= h.size {
+        result.size = section_pc(unit,sym.section,sym.value+sym.size)-result.value
+    }
     if result.value > 4294967295 { fail Invalid { why: "symbol '${sym.name}' exceeds address space" } }
     result.section = group+1
     result
