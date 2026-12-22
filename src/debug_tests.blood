@@ -23,3 +23,29 @@ test "debug address errors identify the script line and cannot drain UART" {
     }
     assert d.cpu.uart.position == 0
 }
+test "breakpoints stop before execution and resume once even at the same pc" {
+    let d = debugger(firmware("addi a0,a0,1\nj start")?)?
+    let _ = command(mut d,"break start")?
+    assert command(mut d,"continue")?.contains("retired=0")
+    assert command(mut d,"continue 2")?.starts_with("breakpoint")
+    assert d.cpu.regs[10] == 1
+    assert command(mut d,"step")?.starts_with("step")
+    assert d.cpu.regs[10] == 2
+    let _ = command(mut d,"clear start")?
+    assert command(mut d,"continue 7")?.starts_with("tick limit")
+    assert d.cpu.regs[10] == 5 && d.ticks == 10
+}
+
+test "one-shot stops preserve program memory and report architectural faults" {
+    let d = debugger(firmware("c.nop\nfail: lw a0,0(zero)")?)?
+    assert command(mut d,"until fail")?.contains("<fail>")
+    assert d.cpu.pc == 0x80000002
+    assert command(mut d,"continue")?.contains("cause=5 value=0x00000000")
+    assert command(mut d,"dis .")?.contains("lw x10, 0(x0)")
+}
+
+test "tick bounds account for wait states independently of retired instructions" {
+    let d = debugger(firmware("wfi\nebreak")?)?
+    let msg = command(mut d,"continue 12")?
+    assert msg.contains("tick limit") && msg.contains("retired=1 ticks=12")
+}

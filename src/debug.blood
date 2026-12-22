@@ -1,6 +1,9 @@
 namespace kestrel
 
 pub struct Debugger {
+    breaks: Vec<u64> = []
+    resume: bool = false
+    ticks: u64 = 0
     cpu: Machine
     symbols: Vec<Symbol>
 }
@@ -41,6 +44,8 @@ pub fn command(mut d: Debugger, text: str) -> str fails { Invalid } {
     let source = strip_comment(text)
     if source == "" { return "" }
     let line = parse_line(source)?
+    if line.name == "break" || line.name == "clear" { return breakpoint_command(mut d,line)? }
+    if line.name == "continue" || line.name == "step" || line.name == "until" { return resume_command(mut d,line)? }
     try { examine(d,line)? }
     catch { Fault { cause, value, why } => fail Invalid { why: "$why at ${hex(value)}" } }
 }

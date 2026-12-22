@@ -1,0 +1,85 @@
+namespace kestrel
+
+fn paused(d: Debugger, reason: str) -> str {
+    "$reason at ${identify(d,d.cpu.pc)} retired=${d.cpu.retired} ticks=${d.ticks}"
+}
+
+fn is_breakpoint(d: Debugger, pc: u64) -> bool {
+    for point in d.breaks {
+        if point == pc { return true }
+    }
+    false
+}
+
+fn debug_limit(line: Line, index: u64, fallback: u64) -> u64 fails { Invalid } {
+    if line.args.len() == index { return fallback }
+    arity(line,index+1)?
+    let limit = unsigned(line.args[index])?
+    if limit == 0 || limit > 1000000 { fail Invalid { why: "expected a tick count from 1 to 1000000" } }
+    limit
+}
+
+fn check_pc(mem: Memory, pc: u64) fails { Invalid } {
+    let width: u64 = if mem.compact { 2 } else { 4 }
+    try { let _ = locate(mem,pc,width,1)? }
+    catch { Fault { cause, value, why } => fail Invalid { why: "invalid stop address ${hex(pc)}: $why" } }
+}
+
+fn breakpoint_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
+    if line.name == "clear" && line.args.len() == 0 {
+        d.breaks = []
+        d.resume = false
+        return "cleared all breakpoints"
+    }
+    arity(line,1)?
+    let address = debug_address(d,line.args[0])?
+    if line.name == "clear" {
+        let keep: Vec<u64> = []
+        for point in d.breaks {
+            if point != address { keep.push(point) }
+        }
+        if keep.len() == d.breaks.len() { fail Invalid { why: "no breakpoint at ${hex(address)}" } }
+        if address == d.cpu.pc { d.resume = false }
+        d.breaks = move keep
+        return "cleared ${identify(d,address)}"
+    }
+    check_pc(d.cpu.mem,address)?
+    if !is_breakpoint(d,address) { d.breaks.push(address) }
+    "break at ${identify(d,address)}"
+}
+
+fn advance_debugger(mut d: Debugger, limit: u64, destination: u64, stepping: bool) -> str {
+    let skip = d.resume || stepping
+    d.resume = false
+    for i in 0..limit+1 {
+        if (i > 0 || !skip) && is_breakpoint(d,d.cpu.pc) {
+            d.resume = true
+            return paused(d,"breakpoint")
+        }
+        if d.cpu.pc == destination { return paused(d,"reached target") }
+        if i == limit { break }
+        try { cycle(mut d.cpu)? }
+        catch {
+            Fault { cause, value, why } => {
+                if cause == 3 { return paused(d,"ebreak") }
+                return paused(d,"$why cause=$cause value=${hex(value)}")
+            },
+        }
+        d.ticks += 1
+    }
+    paused(d,if stepping { "step" } else { "tick limit" })
+}
+
+fn resume_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
+    let step = line.name == "step"
+    let destination: u64 = 4294967296
+    let index: u64 = 0
+    if line.name == "until" {
+        if line.args.len() == 0 { fail Invalid { why: "until requires a target" } }
+        destination = debug_address(d,line.args[0])?
+        check_pc(d.cpu.mem,destination)?
+        index = 1
+    }
+    let limit = debug_limit(line,index,if step { 1u64 } else { 100000u64 })?
+    advance_debugger(mut d,limit,destination,step)
+}
