@@ -19,3 +19,21 @@ test "repeat omission skips inactive code and errors retain nested source lines"
         assert bad
     }
 }
+test "conditional assembly evaluates only the first matching branch" {
+    let source = ".set N,0\n.rept 3\n.if N-1\n.ifgt N-1\n.byte 2\n.else\n.byte 0\n.endif\n.elseif 1\n.byte 1\n.elseif 1/0\n.error \"ignored\"\n.endif\n.set N,N+1\n.endr"
+    let bytes = assemble(source)?
+    assert bytes.len() == 3 && bytes[0] == 0 && bytes[1] == 1 && bytes[2] == 2
+}
+
+test "definition tests inspect earlier labels and constants but ignore undefined exports" {
+    let source = ".globl future\n.ifndef future\n.equ CODE,123\n.endif\nfuture: .byte 1\n.ifdef future\n.ifdef CODE\n.byte CODE\n.endif\n.endif"
+    let bytes = assemble(source)?
+    assert bytes.len() == 2 && bytes[1] == 123
+}
+
+test "malformed conditional boundaries are diagnosed" {
+    for source in [".if 0\nnop",".else",".if 1\n.else\n.elseif 1\n.endif",".if 1\n.else\n.else\n.endif",".endif"] {
+        let rejected = try { let _ = expand(source)?; false } catch { Invalid { why } => why.contains("line 1") }
+        assert rejected
+    }
+}

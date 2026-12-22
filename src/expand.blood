@@ -52,6 +52,10 @@ fn repeat_count(m: Module, row: SourceRow) -> u64 fails { Invalid } {
 fn expand_one(mut state: Expansion, rows: Vec<SourceRow>, i: u64, end: u64, depth: u64) -> u64 fails { Invalid } {
     let row = rows[i]
     spend(mut state,row.text.len()+1)?
+    if condition_op(row.op) { return expand_condition(mut state,rows,i,end,depth)? }
+    if row.op == ".else" || row.op == ".elseif" || row.op == ".endif" {
+        fail Invalid { why: "unexpected ${row.op}" }
+    }
     if row.op == ".rept" {
         let stop = block_end(rows,i,end,".rept",".endr")?
         let count = repeat_count(state.module,row)?

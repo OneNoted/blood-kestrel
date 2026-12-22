@@ -1,0 +1,70 @@
+namespace kestrel
+
+fn condition_op(name: str) -> bool {
+    for op in [".if",".ifeq",".ifne",".ifgt",".ifge",".iflt",".ifle",".ifdef",".ifndef"] {
+        if op == name { return true }
+    }
+    false
+}
+
+fn symbol_defined(m: Module, name: str) -> bool fails { Invalid } {
+    validate_name(name)?
+    if m.constants.lookup(name) is .Some(_) { return true }
+    for section in m.sections {
+        for label in section.labels {
+            if label.name == name { return true }
+        }
+    }
+    false
+}
+
+fn condition(m: Module, row: SourceRow) -> bool fails { Invalid } {
+    let line = parse_line(row.text)?
+    arity(line,1)?
+    let name = row.op
+    if name == ".ifdef" || name == ".ifndef" {
+        let exists = symbol_defined(m,line.args[0])?
+        return if name == ".ifdef" { exists } else { !exists }
+    }
+    let value = integer(substitute(m,line.args[0]))?
+    if name == ".ifeq" { return value == 0 }
+    if name == ".ifgt" { return value > 0 }
+    if name == ".ifge" { return value >= 0 }
+    if name == ".iflt" { return value < 0 }
+    if name == ".ifle" { return value <= 0 }
+    value != 0
+}
+
+fn expand_condition(mut state: Expansion, rows: Vec<SourceRow>, begin: u64, limit: u64, depth: u64) -> u64 fails { Invalid } {
+    let choose = condition(state.module,rows[begin])?
+    let start = begin+1
+    let selected = false
+    let fallback = false
+    let nested: u64 = 0
+    for i in begin+1..limit {
+        let row = rows[i]
+        if condition_op(row.op) { nested += 1; continue }
+        if row.op == ".endif" && nested > 0 { nested -= 1; continue }
+        if nested != 0 { continue }
+        if row.op != ".elseif" && row.op != ".else" && row.op != ".endif" { continue }
+        if choose && !selected {
+            expand_range(mut state,rows,start,i,depth+1)?
+            selected = true
+        }
+        if row.op == ".endif" {
+            arity(parse_line(row.text)?,0)?
+            return i+1
+        }
+        if fallback { fail Invalid { why: "line ${row.line}: clause after .else" } }
+        if row.op == ".else" {
+            arity(parse_line(row.text)?,0)?
+            fallback = true
+            choose = true
+        } else if !selected {
+            choose = try { condition(state.module,row)? }
+                     catch { Invalid { why } => fail Invalid { why: "line ${row.line}: $why" } }
+        }
+        start = i+1
+    }
+    fail Invalid { why: "missing .endif" }
+}
