@@ -1,0 +1,63 @@
+namespace kestrel
+
+@derive(Copy)
+struct StackMeter {
+    enabled: bool = false
+    low: u64 = 0
+    top: u64 = 0
+    minimum: u64 = 0
+    writes: u64 = 0
+    escaped: bool = false
+    bad_pc: u64 = 0
+    bad_sp: u64 = 0
+}
+
+fn observe_stack(mut meter: StackMeter, cpu: Machine, pc: u64) {
+    let sp = cpu.regs[2]
+    if sp < meter.low || sp > meter.top {
+        if !meter.escaped { meter.bad_pc = pc; meter.bad_sp = sp }
+        meter.escaped = true
+    } else if sp < meter.minimum { meter.minimum = sp }
+    let access = cpu.access
+    if access.size != 0 && access.write && access.address < meter.top && access.address+access.size > meter.low {
+        meter.writes += 1
+    }
+}
+
+fn stack_summary(meter: StackMeter) -> str {
+    let out = "stack peak=${meter.top-meter.minimum} capacity=${meter.top-meter.low} stores=${meter.writes}"
+    if meter.escaped { out.push(" escaped at ${hex(meter.bad_pc)} sp=${hex(meter.bad_sp)}") }
+    out
+}
+
+fn stack_command(mut d: Debugger, line: Line) -> str fails { Invalid } {
+    if line.args.len() > 0 && line.args[0] == "on" {
+        let low: u64 = 0
+        let top: u64 = 0
+        if line.args.len() == 1 {
+            low = debug_base(d,"__stack_limit")?
+            top = debug_base(d,"__stack_top")?
+        } else {
+            arity(line,3)?
+            low = debug_address(d,line.args[1])?
+            top = debug_address(d,line.args[2])?
+        }
+        let sp = d.cpu.regs[2]
+        if low >= top || sp < low || sp > top { fail Invalid { why: "expected initialized sp within stack bounds" } }
+        d.meter = StackMeter { enabled: true, low: low, top: top, minimum: sp }
+        return "stack tracking ${hex(low)} to ${hex(top)}"
+    }
+    if !d.meter.enabled { fail Invalid { why: "enable stack tracking with stack on" } }
+    let out = stack_summary(d.meter)
+    if line.args.len() == 0 { return out }
+    if line.args[0] == "off" {
+        arity(line,1)?
+        d.meter.enabled = false
+        return out
+    }
+    arity(line,2)?
+    if line.args[0] != "check" { fail Invalid { why: "expected stack check,MAX" } }
+    let max = unsigned(line.args[1])?
+    if d.meter.escaped || d.meter.top-d.meter.minimum > max { fail Invalid { why: "stack budget $max exceeded: $out" } }
+    out
+}

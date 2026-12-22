@@ -93,3 +93,23 @@ test "reset rejects overlaps and physical loads outside the board" {
         assert rejected
     }
 }
+test "stack meter tracks transient depth and stores after reset has set sp" {
+    let source = ".global _start\n_start: la sp,__stack_top\nbegin: addi sp,sp,-32\nsw ra,28(sp)\naddi sp,sp,32\nebreak"
+    let bytes = flash_executable([input_object("a",source)?],board(TEST_BOARD)?)?
+    let d = debugger(bytes)?
+    d.cpu = reset(bytes,board(TEST_BOARD)?)?
+    let log = debug_script(mut d,"until begin\nstack on\ncontinue\nstack check,32")?
+    assert log.contains("stack peak=32 capacity=4096 stores=1")
+    let failed = try {
+        let _ = command(mut d,"stack check,31")?
+        false
+    } catch { Invalid { why } => why.contains("budget") }
+    assert failed
+}
+
+test "stack meter remembers the first escape even after the pointer recovers" {
+    let d = debugger(firmware("li sp,512\naddi sp,sp,-64\naddi sp,sp,64\nebreak")?)?
+    let _ = debug_script(mut d,"step\nstack on,480,512\ncontinue")?
+    assert command(mut d,"stack")?.contains("escaped at 0x80000004 sp=0x000001c0")
+    assert d.cpu.regs[2] == 512
+}
