@@ -85,11 +85,15 @@ fn source_line(mut m: Module, text: str, n: u64) fails { Invalid } {
     loop {
         let pos = delimiter(tail,58)
         if pos == tail.len() { break }
-        define(mut m,tail[0..pos].trim(),n)?
+        numbered_label(mut m,tail[0..pos].trim(),n)?
         tail = tail[pos+1..tail.len()].trim()
     }
     if tail == "" { return }
     let stmt = parse_line(tail)?
+    for j in 0..stmt.args.len() {
+        let resolved = replace_numbered(mut m,stmt.args[j],n)?
+        stmt.args[j] = resolved
+    }
     if stmt.name == ".equ" || stmt.name == ".equiv" || stmt.name == ".set" {
         define_constant(mut m,stmt)?
         return
@@ -136,5 +140,6 @@ fn parse_module(source: str) -> Module fails { Invalid } {
         try { source_line(mut m,text,n)? }
         catch { Invalid { why } => fail Invalid { why: "line $n: $why" } }
     }
+    check_numbered(m)?
     m
 }

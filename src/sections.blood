@@ -1,6 +1,8 @@
 namespace kestrel
 
 struct Module {
+    occurrences: [u64;10] = [0;10]
+    forward: [u64;10] = [0;10]
     constants: Map<str,Constant> = Map.new<str,Constant>()
     isa: Extensions = Extensions {}
     sections: Vec<Section> = []
@@ -93,7 +95,7 @@ pub fn symbol_map(source: str, base: u64) -> str fails { Invalid } {
     for i in 0..m.sections.len() {
         let section = m.sections[i]
         for label in section.labels {
-            if label.name.starts_with(".L@") { continue }
+            if label.name.starts_with(".L@") || label.name.starts_with(".Lk_num_") { continue }
             let at = starts[i]+label.offset
             let scope = scope_name(m,label.name)
             text.push("${hex(at)} ${section.name} $scope ${label.name}\n")

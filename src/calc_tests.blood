@@ -74,3 +74,27 @@ test "malformed and unsupported absolute modifiers fail before encoding" {
         assert rejected
     }
 }
+test "numeric loops bind to nearest labels in both directions and preserve binary literals" {
+    let source = "1: c.nop\nc.j 1f\nc.j 1b\n1: c.j 1b\n.word 1b,0b101\n.ascii \"1b 1f\""
+    let bytes = assemble_at(source,0x1000)?
+    assert read16(bytes,2)? == encode("c.j 4")?
+    assert read16(bytes,4)? == encode("c.j -4")?
+    assert read16(bytes,6)? == encode("c.j 0")?
+    assert read32(bytes,8)? == 0x1006 && read32(bytes,12)? == 5 && bytes.len() == 21
+}
+
+test "numeric address pairs bind anchors in objects and the flat assembler" {
+    let text = ".globl start\nstart: 2: auipc t0,%pcrel_hi(3f)\naddi t0,t0,%pcrel_lo(2b)\n.data\n3: .word 2b"
+    let bytes = link_binary([input_object("a",text)?],0x1000)?
+    let flat = assemble_at(text,0x1000)?
+    assert read32(bytes,4)? == encode("addi t0,t0,8")?
+    for i in 0..bytes.len() { assert flat[i] == bytes[i] }
+    assert !symbol_map(text,0)?.contains(".Lk_num_")
+}
+
+test "object generation never leaves missing numeric targets as external symbols" {
+    for s in ["j 4b","j 9f",".word 3f","la a0,1f",".Lk_num_1_1: ret"] {
+        let bad = try { let _ = object(s)?; false } catch { Invalid { why } => why.contains("line 1") }
+        assert bad
+    }
+}

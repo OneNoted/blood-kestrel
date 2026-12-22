@@ -1,0 +1,46 @@
+namespace kestrel
+
+fn local_number(text: str) -> bool {
+    text.len() == 1 && text.byte(0) >= '0' && text.byte(0) <= '9'
+}
+
+fn numbered_label(mut m: Module, name: str, line: u64) fails { Invalid } {
+    if name.starts_with(".Lk_num_") { fail Invalid { why: "reserved numeric label prefix" } }
+    if !local_number(name) { define(mut m,name,line)?; return }
+    let i = unsigned(name)?
+    m.occurrences[i] += 1
+    m.forward[i] = 0
+    define(mut m,".Lk_num_${i}_${m.occurrences[i]}",line)?
+}
+
+fn replace_numbered(mut m: Module, text: str, line: u64) -> str fails { Invalid } {
+    if text.starts_with("\"") || (!text.contains("b") && !text.contains("f")) { return text.clone() }
+    let pos: u64 = 0
+    let start: u64 = 0
+    let out = ""
+    while pos < text.len() {
+        if !name_byte(text.byte(pos)) { pos += 1; continue }
+        let begin = pos
+        while pos < text.len() && name_byte(text.byte(pos)) { pos += 1 }
+        if pos-begin != 2 || !local_number(text[begin..begin+1]) { continue }
+        let direction = text.byte(begin+1)
+        if direction != 'b' && direction != 'f' { continue }
+        let digit = (text.byte(begin)-'0').to_u64()
+        let number = m.occurrences[digit]
+        if direction == 'f' {
+            if m.forward[digit] == 0 { m.forward[digit] = line }
+            number += 1
+        } else if number == 0 { fail Invalid { why: "missing earlier numeric label ${digit}b" } }
+        out.push(text[start..begin])
+        out.push(".Lk_num_${digit}_$number")
+        start = pos
+    }
+    out.push(text[start..text.len()])
+    out
+}
+
+fn check_numbered(m: Module) fails { Invalid } {
+    for digit in 0..10 {
+        if m.forward[digit] != 0 { fail Invalid { why: "line ${m.forward[digit]}: missing later numeric label ${digit}f" } }
+    }
+}
