@@ -2,15 +2,22 @@ namespace kestrel
 
 fn identify(d: Debugger, address: u64) -> str {
     let label = ""
+    let exact = ""
     let best: u64 = 0
     for sym in d.symbols {
         if sym.section == 0 || sym.name == "" || sym.name.starts_with(".L@") { continue }
-        if sym.value == address { return "${hex(address)} <${sym.name}>" }
+        if sym.name == "\$x" || sym.name.starts_with("\$xrv") || sym.name.starts_with("\$x.") { continue }
+        if sym.name == "\$d" || sym.name.starts_with("\$d.") { continue }
+        if sym.value == address {
+            exact = "<${sym.name}>"
+            if sym.binding != 0 { break }
+        }
         if sym.value < address && address < sym.value+sym.size && sym.value >= best {
             label = " <${sym.name}+${address-sym.value}>"
             best = sym.value
         }
     }
+    if exact != "" { label = " $exact" }
     "${hex(address)}$label"
 }
 

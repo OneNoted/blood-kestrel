@@ -151,3 +151,16 @@ test "trace distinguishes idle ticks, trap entry and data transfers" {
     assert text.contains("trap cause=0x0000000b")
     assert text.contains("x10=0x00000002 read") && text.contains("idle")
 }
+test "global names resolve over duplicate locals and mapping symbols never mask functions" {
+    let a = input_object("a",".global entry\nentry: nop\nloop: nop\nsame: nop")?
+    let b = input_object("b","loop: nop\nsame: nop")?
+    let c = input_object("c",".global loop\n\$xrv32i2p1:\nloop: ebreak")?
+    let d = debugger(link_executable([a,b,c],0x1000,"entry")?)?
+    assert debug_address(d,"loop")? == 0x1014
+    assert identify(d,0x1014) == "0x00001014 <loop>"
+    let ambiguous = try {
+        let _ = command(mut d,"dis same")?
+        false
+    } catch { Invalid { why } => why.contains("ambiguous") }
+    assert ambiguous
+}

@@ -24,13 +24,15 @@ fn debug_base(d: Debugger, s: str) -> u64 fails { Invalid } {
     if s.starts_with("%") { return register(d.cpu,reg(s[1..s.len()])?) }
     if s == "" || !symbol_start(s.byte(0)) { return unsigned(s)? }
     let at = d.symbols.len()
+    let duplicates = false
     for i in 0..d.symbols.len() {
         let sym = d.symbols[i]
         if sym.name != s || sym.section == 0 { continue }
         if sym.binding != 0 { return sym.value }
-        if at != d.symbols.len() { fail Invalid { why: "ambiguous local symbol '$s'" } }
+        if at != d.symbols.len() { duplicates = true }
         at = i
     }
+    if duplicates { fail Invalid { why: "ambiguous local symbol '$s'" } }
     if at == d.symbols.len() { fail Invalid { why: "unknown symbol '$s'" } }
     d.symbols[at].value
 }
