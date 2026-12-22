@@ -15,6 +15,7 @@ struct Fixup {
 }
 
 struct Section {
+    lines: Vec<LineRange> = []
     group: u64 = 0
     retain: bool = false
     differences: Vec<Difference> = []
@@ -133,11 +134,16 @@ fn source_line(mut m: Module, text: str, n: u64) fails { Invalid } {
             observe_word(mut m.isa,word)
         }
         reserve(m.sections[i],0)?
+        if m.record_lines {
+            let first = Location { address: start, file: 0, line: n.to_i64(), statement: true }
+            let end = m.sections[i].data.len()
+            m.sections[i].lines.push(LineRange { first: first, end: end })
+        }
     }
 }
 
 fn parse_module(source: str) -> Module fails { Invalid } {
-    let state = process_source(source,false)?
+    let state = process_source(source,false,false)?
     move state.module
 }
 

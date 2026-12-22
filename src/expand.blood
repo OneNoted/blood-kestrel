@@ -114,7 +114,7 @@ fn expand_range(mut state: Expansion, rows: Vec<SourceRow>, begin: u64, end: u64
     }
 }
 
-fn process_source(source: str, capture: bool) -> Expansion fails { Invalid } {
+fn process_source(source: str, capture: bool, record_lines: bool) -> Expansion fails { Invalid } {
     let rows: Vec<SourceRow> = []
     let n: u64 = 0
     for text in source.split("\n") {
@@ -123,12 +123,13 @@ fn process_source(source: str, capture: bool) -> Expansion fails { Invalid } {
         append_rows(mut rows,code,n)
     }
     let state = Expansion { module: new_module(), capture: capture }
+    state.module.record_lines = record_lines
     expand_range(mut state,rows,0,rows.len(),0)?
     finish_module(mut state.module)?
     state
 }
 
 pub fn expand(source: str) -> str fails { Invalid } {
-    let state = process_source(source,true)?
+    let state = process_source(source,true,false)?
     move state.listing
 }

@@ -1,6 +1,7 @@
 namespace kestrel
 
 struct Module {
+    record_lines: bool = false
     previous: u64 = 1024
     stack: Vec<Selection> = []
     occurrences: [u64;10] = [0;10]

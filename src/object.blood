@@ -11,7 +11,12 @@ fn section_part(section: Section) -> Part {
 }
 
 pub fn object(source: str) -> Vec<u8> fails { Invalid } {
-    let m = parse_module(source)?
+    assembly_object(source,"")?
+}
+
+pub fn assembly_object(source: str, path: str) -> Vec<u8> fails { Invalid } {
+    let state = process_source(source,false,path != "")?
+    let m = move state.module
     let parts: Vec<Part> = []
     for s in m.sections { parts.push(section_part(s)) }
     let symbols = collect_symbols(m)?
@@ -23,6 +28,7 @@ pub fn object(source: str) -> Vec<u8> fails { Invalid } {
             parts.push(relocation_part(section,i+1,symtab,symbols)?)
         }
     }
+    if m.record_lines { append_assembly_lines(mut parts,m,path,symtab)? }
     parts.push(attributes(m.isa)?)
     let elf = elf_header(1,0,0,parts.len())
     if m.isa.compact { patch32(mut elf,36,1)? }

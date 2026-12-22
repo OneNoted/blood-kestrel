@@ -62,6 +62,9 @@ fn collect_symbols(m: Module) -> Vec<Symbol> fails { Invalid } {
         }
     }
     let ordered: Vec<Symbol> = [Symbol { name: "" }]
+    for i in 0..m.sections.len() {
+        if m.sections[i].lines.len() > 0 { ordered.push(Symbol { name: "", kind: 3, section: i+1 }) }
+    }
     for binding in 0..3 {
         for sym in all {
             if sym.binding != binding { continue }

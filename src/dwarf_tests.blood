@@ -113,3 +113,27 @@ test "Line writer preserves state changes and starts new relocatable sequences a
         assert location_name(map,a.first) == location_name(decoded,b.first)
     }
 }
+test "Assembly debug tables use section symbols and skip embedded data" {
+    let src = ".global start\nstart: li a0,0x10001\n.word 123\nc.nop\n.section .text.end\nc.ebreak"
+    let bytes = assembly_object(src,"src/boot.s")?
+    let elf = read_elf(bytes)?
+    assert elf.relocations.len() == 3
+    for i in 0..3 {
+        let r = elf.relocations[i]
+        let sym = elf.symbols[r.symbol]
+        assert sym.kind == 3 && sym.binding == 0
+        assert elf.sections[r.section].name == ".debug_line" && r.kind == 1
+        assert sym.section == (if i == 2 { 5u64 } else { 1u64 })
+        assert r.addend == (if i == 1 { 12i64 } else { 0i64 })
+    }
+    assert read_elf(object(src)?)?.relocations.len() == 0
+}
+
+test "Assembly macro and pseudo instruction rows describe source instruction bytes" {
+    let src = ".macro get\nli a0,0x7fff\n.endm\nget\nget\n.word 1\nret"
+    let state = process_source(src,false,true)?
+    let rows = state.module.sections[0].lines
+    assert rows.len() == 3 && rows[0].first.line == 2 && rows[1].first.line == 2
+    assert rows[0].end == 8 && rows[1].end == 16 && rows[2].first.address == 20
+    assert rows[2].first.line == 7
+}

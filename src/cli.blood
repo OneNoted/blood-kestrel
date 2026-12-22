@@ -20,7 +20,9 @@ fn assembly_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Inva
         return
     }
     if args[0] == "obj" {
-        let bytes = object(std.sys.Fs.read_text(args[1])?)?
+        if args.len() == 4 && args[3] != "--debug-lines" { fail Invalid { why: "expected --debug-lines" } }
+        let path = if args.len() == 4 { args[1].clone() } else { "" }
+        let bytes = assembly_object(std.sys.Fs.read_text(args[1])?,path)?
         std.sys.Fs.write(args[2],bytes)?
         return
     }
