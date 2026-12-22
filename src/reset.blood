@@ -1,0 +1,75 @@
+namespace kestrel
+
+@derive(Copy)
+struct Payload {
+    source: u64
+    dest: u64
+    size: u64
+}
+
+fn within(bank: Bank, address: u64, size: u64) -> bool {
+    address >= bank.base && address+size <= bank.base+bank.size
+}
+
+fn physical_image(bytes: Vec<u8>, b: Board) -> Vec<u8> fails { Invalid } {
+    let offsets: Vec<Payload> = []
+    let base = read32(bytes,28)?
+    let count = read16(bytes,44)?
+    for i in 0..count {
+        let at = base+i*32
+        if read32(bytes,at)? != 1 { continue }
+        let source = read32(bytes,at+4)?
+        let runtime = read32(bytes,at+8)?
+        let physical = read32(bytes,at+12)?
+        let size = read32(bytes,at+16)?
+        let memory = read32(bytes,at+20)?
+        let flags = read32(bytes,at+24)?
+        if memory == 0 { continue }
+        if (flags & 2) != 0 {
+            if (flags & 1) != 0 || !within(b.ram,runtime,memory) || runtime+memory > b.ram.base+b.ram.size-b.stack {
+                fail Invalid { why: "segment $i exceeds static RAM or is executable" }
+            }
+        } else if physical != runtime || size != memory {
+            fail Invalid { why: "read-only segment $i must execute in place" }
+        }
+        if size == 0 { continue }
+        if !within(b.flash,physical,size) { fail Invalid { why: "segment $i load address outside flash" } }
+        let item = Payload { source: source, dest: physical-b.flash.base, size: size }
+        offsets.push(item)
+        let j = offsets.len()-1
+        while j > 0 && offsets[j-1].dest > item.dest {
+            offsets[j] = offsets[j-1]
+            j -= 1
+        }
+        offsets[j] = item
+    }
+    let data: Vec<u8> = []
+    for item in offsets {
+        if item.dest < data.len() { fail Invalid { why: "overlapping flash payloads" } }
+        while data.len() < item.dest { data.push(0) }
+        data.push_bytes(bytes.slice(item.source,item.source+item.size))
+    }
+    data
+}
+
+fn fill_bank(mut data: Vec<u8>, size: u64, fill: u8) {
+    let chunk: Vec<u8> = []
+    while chunk.len() < 1024 && chunk.len() < size-data.len() { chunk.push(fill) }
+    while size-data.len() >= 1024 { data.push_bytes(chunk) }
+    while data.len() < size { data.push(fill) }
+}
+
+pub fn reset(bytes: Vec<u8>, b: Board) -> Machine fails { Invalid } {
+    validate_board(b)?
+    let image = load(bytes)?
+    let flash = physical_image(bytes,b)?
+    let used = flash.len()
+    let ram: Vec<u8> = []
+    fill_bank(mut flash,b.flash.size,255)
+    fill_bank(mut ram,b.ram.size,0xa5)
+    let mem = Memory { entry: image.entry, compact: image.compact }
+    mem.regions.push(Region { address: b.flash.base, flags: 5, initialized: used, data: move flash })
+    mem.regions.push(Region { address: b.ram.base, flags: 6, initialized: 0, data: move ram })
+    let control = Control { compact: image.compact }
+    Machine { mem: move mem, pc: image.entry, control: control }
+}

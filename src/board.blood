@@ -23,16 +23,24 @@ fn capacity(s: str) -> u64 fails { Invalid } {
     size
 }
 
+fn validate_bank(name: str, bank: Bank, alignment: u64) fails { Invalid } {
+    let size = bank.size
+    let base = bank.base
+    if base > 4294967295 || size > 16777216 { fail Invalid { why: "bank exceeds address or size limit" } }
+    if base%alignment != 0 || size%alignment != 0 {
+        fail Invalid { why: "${name} base and size must be multiples of $alignment" }
+    }
+    if base+size > 4294967295 { fail Invalid { why: "end of ${name} must fit in an RV32 pointer" } }
+    if device_address(base,base+size) { fail Invalid { why: "${name} overlaps MMIO" } }
+}
+
 fn board_bank(line: Line, alignment: u64) -> Bank fails { Invalid } {
     arity(line,2)?
     let base = unsigned(line.args[0])?
     let size = capacity(line.args[1])?
-    if base%alignment != 0 || size%alignment != 0 {
-        fail Invalid { why: "${line.name} base and size must be multiples of $alignment" }
-    }
-    if base+size > 4294967295 { fail Invalid { why: "end of ${line.name} must fit in an RV32 pointer" } }
-    if device_address(base,base+size) { fail Invalid { why: "${line.name} overlaps MMIO" } }
-    Bank { base: base, size: size }
+    let bank = Bank { base: base, size: size }
+    validate_bank(line.name,bank,alignment)?
+    bank
 }
 
 fn configure_board(mut b: Board, line: Line) fails { Invalid } {
@@ -64,13 +72,20 @@ pub fn board(source: str) -> Board fails { Invalid } {
         try { configure_board(mut b,parse_line(text)?)? }
         catch { Invalid { why } => fail Invalid { why: "board line $n: $why" } }
     }
+    validate_board(b)?
+    b
+}
+
+fn validate_board(b: Board) fails { Invalid } {
     if b.flash.size == 0 || b.ram.size == 0 || b.stack == 0 || b.entry == "" {
         fail Invalid { why: "board requires flash, ram, stack and entry" }
     }
+    validate_bank("flash",b.flash,4)?
+    validate_bank("ram",b.ram,16)?
+    if b.stack%16 != 0 { fail Invalid { why: "stack must be a multiple of 16 bytes" } }
     if b.stack > b.ram.size { fail Invalid { why: "stack exceeds RAM" } }
     if b.ram.size+b.flash.size > 16777216 { fail Invalid { why: "combined memory exceeds 16 MiB" } }
     if b.ram.base < b.flash.base+b.flash.size && b.flash.base < b.ram.base+b.ram.size {
         fail Invalid { why: "flash and RAM overlap" }
     }
-    b
 }

@@ -68,3 +68,28 @@ test "packed addresses remain monotone when RAM precedes flash" {
     let bytes = flash_binary([input],b)?
     assert bytes.len() == 16 && read32(bytes,8)? == b.flash.base && read32(bytes,12)? == 8
 }
+test "cold reset leaves RAM poisoned and loads the initializer only in flash" {
+    let b = board(TEST_BOARD)?
+    let input = input_object("a",".globl _start\n_start: ebreak\n.data\n.word 1234\n.bss\n.zero 16")?
+    let bytes = flash_executable([input],b)?
+    let cpu = reset(bytes,b)?
+    assert read_data(cpu.mem,b.flash.base+4,4)? == 1234
+    assert read_data(cpu.mem,b.flash.base+8,4)? == 0xffffffff
+    assert read_data(cpu.mem,b.ram.base,4)? == 0xa5a5a5a5
+    assert read_data(cpu.mem,b.ram.base+4,4)? == 0xa5a5a5a5
+    assert read_data(cpu.mem,b.ram.base+b.ram.size-4,4)? == 0xa5a5a5a5
+}
+
+test "reset rejects overlaps and physical loads outside the board" {
+    let b = board(TEST_BOARD)?
+    let input = input_object("a",".global _start\n_start: ret\n.data\n.word 1")?
+    for physical in [b.flash.base,b.flash.base+b.flash.size,b.ram.base] {
+        let bytes = flash_executable([input],b)?
+        patch32(mut bytes,84+12,physical)?
+        let rejected = try {
+            let _ = reset(bytes,b)?
+            false
+        } catch { Invalid { why } => why.contains("flash") }
+        assert rejected
+    }
+}
