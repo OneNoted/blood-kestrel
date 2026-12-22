@@ -1,0 +1,44 @@
+namespace kestrel
+
+fn located(unit: Unit, sym: Symbol) -> Symbol fails { Invalid } {
+    if sym.section == 0xfff1 { return sym.clone() }
+    if sym.section == 0 || sym.section >= unit.elf.sections.len() {
+        fail Invalid { why: "unsupported symbol section for '${sym.name}'" }
+    }
+    let h = unit.elf.sections[sym.section]
+    let group = block_index(h)?
+    if group == 4 || sym.value > h.size { fail Invalid { why: "symbol '${sym.name}' outside allocated section" } }
+    let result = sym.clone()
+    result.value += unit.starts[sym.section]
+    if result.value > 4294967295 { fail Invalid { why: "symbol '${sym.name}' exceeds address space" } }
+    result.section = group+1
+    result
+}
+
+fn bind_globals(mut plan: Plan) fails { Invalid } {
+    for unit in plan.units {
+        for sym in unit.elf.symbols {
+            if sym.binding == 0 || sym.section == 0 { continue }
+            if sym.binding > 2 || sym.name == "" { fail Invalid { why: "${unit.path}: invalid external binding" } }
+            let value = located(unit,sym)?
+            let prev = find_symbol(plan.definitions,sym.name)
+            if prev == plan.definitions.len() { plan.definitions.push(move value) }
+            else if sym.binding == 1 {
+                if plan.definitions[prev].binding == 1 {
+                    fail Invalid { why: "${unit.path}: duplicate strong definition '${sym.name}'" }
+                }
+                plan.definitions[prev] = move value
+            }
+        }
+    }
+}
+
+fn resolve_symbol(plan: Plan, unit: Unit, index: u64) -> u64 fails { Invalid } {
+    if index == 0 { return 0 }
+    let sym = unit.elf.symbols[index]
+    if sym.binding == 0 { return located(unit,sym)?.value }
+    let found = find_symbol(plan.definitions,sym.name)
+    if found < plan.definitions.len() { return plan.definitions[found].value }
+    if sym.binding == 2 { return 0 }
+    fail Invalid { why: "undefined symbol '${sym.name}'" }
+}

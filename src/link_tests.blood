@@ -1,0 +1,27 @@
+namespace kestrel
+
+fn input_object(name: str, source: str) -> Input fails { Invalid } {
+    Input { path: name.clone(), bytes: object(source)? }
+}
+
+test "strong definitions replace weak bindings and local names may repeat" {
+    let weak = input_object("weak.o",".weak put\nput: ret\nlocal: nop")?
+    let strong = input_object("strong.o",".globl put\nput: nop\nlocal: ret\n.bss\n.balign 32\n.zero 9")?
+    let text = link_map([weak,strong],0x1000)?
+    assert text.contains("0x00001008 global put")
+    assert text.contains("0x00001020 .bss size 9")
+}
+
+test "link plan refuses duplicate definitions and excessive addresses" {
+    let a = input_object("a.o",".globl f\nf: nop\nret")?
+    let message = try {
+        let _ = link_map([a,a],0)?
+        ""
+    } catch { Invalid { why } => why }
+    assert message.contains("duplicate strong definition 'f'")
+    let overflow = try {
+        let _ = link_map([a],0xfffffffc)?
+        false
+    } catch { Invalid { why } => why.contains("32-bit") }
+    assert overflow
+}

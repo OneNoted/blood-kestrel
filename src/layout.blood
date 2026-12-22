@@ -1,0 +1,114 @@
+namespace kestrel
+
+pub struct Input {
+    path: str
+    bytes: Vec<u8>
+}
+
+struct Unit {
+    path: str
+    elf: Elf
+    starts: Vec<u64> = []
+}
+
+struct Block {
+    name: str
+    flags: u64
+    address: u64 = 0
+    size: u64 = 0
+    align: u64 = 1
+}
+
+struct Plan {
+    units: Vec<Unit> = []
+    blocks: Vec<Block> = []
+    definitions: Vec<Symbol> = []
+}
+
+fn block_index(h: Header) -> u64 fails { Invalid } {
+    if (h.flags & 2) == 0 { return 4 }
+    if h.kind != 1 && h.kind != 8 { fail Invalid { why: "unsupported allocated section '${h.name}'" } }
+    if (h.flags & 0x7c0) != 0 || (h.flags & 5) == 5 || h.align > 65536 {
+        fail Invalid { why: "unsupported flags or alignment for '${h.name}'" }
+    }
+    if h.kind == 8 {
+        if (h.flags & 1) == 0 { fail Invalid { why: "expected writable NOBITS storage" } }
+        return 3
+    }
+    if (h.flags & 4) != 0 { return 0 }
+    if (h.flags & 1) != 0 { return 2 }
+    1
+}
+
+fn read_unit(input: Input) -> Unit fails { Invalid } {
+    let elf = read_elf(input.bytes)?
+    if elf.kind != 1 { fail Invalid { why: "expected a relocatable object" } }
+    if elf.flags != 0 { fail Invalid { why: "expected uncompressed soft-float ILP32 object flags" } }
+    let unit = Unit { path: input.path.clone(), elf: move elf }
+    for h in unit.elf.sections {
+        let _ = block_index(h)?
+        unit.starts.push(0)
+    }
+    unit
+}
+
+fn place_block(mut plan: Plan, index: u64, cursor: u64) -> u64 fails { Invalid } {
+    let align: u64 = if index == 0 { 4 } else { 1 }
+    for unit in plan.units {
+        for h in unit.elf.sections {
+            if block_index(h)? == index && h.align > align { align = h.align }
+        }
+    }
+    let start = aligned(cursor,align)
+    let pos = start
+    for i in 0..plan.units.len() {
+        for j in 0..plan.units[i].elf.sections.len() {
+            let h = plan.units[i].elf.sections[j]
+            if block_index(h)? != index { continue }
+            if h.align > 1 { pos = aligned(pos,h.align) }
+            plan.units[i].starts[j] = pos
+            pos += h.size
+            if pos > 4294967296 { fail Invalid { why: "linked image exceeds 32-bit addresses" } }
+        }
+    }
+    plan.blocks[index].address = start
+    plan.blocks[index].align = align
+    plan.blocks[index].size = pos-start
+    pos
+}
+
+fn link_plan(inputs: Vec<Input>, base: u64) -> Plan fails { Invalid } {
+    if inputs.len() == 0 { fail Invalid { why: "no input objects" } }
+    if base > 4294967295 || base%4 != 0 { fail Invalid { why: "expected a word-aligned RV32 base address" } }
+    let plan = Plan {}
+    plan.blocks.push(Block { name: ".text", flags: 6 })
+    plan.blocks.push(Block { name: ".rodata", flags: 2 })
+    plan.blocks.push(Block { name: ".data", flags: 3 })
+    plan.blocks.push(Block { name: ".bss", flags: 3 })
+    for input in inputs {
+        try {
+            let unit = read_unit(input)?
+            plan.units.push(move unit)
+        } catch { Invalid { why } => fail Invalid { why: "${input.path}: $why" } }
+    }
+    let pos = base
+    for i in 0..4 {
+        pos = place_block(mut plan,i,pos)?
+        if pos-base > 16777216 { fail Invalid { why: "linked image exceeds 16 MiB" } }
+    }
+    bind_globals(mut plan)?
+    plan
+}
+
+pub fn link_map(inputs: Vec<Input>, base: u64) -> str fails { Invalid } {
+    let plan = link_plan(inputs,base)?
+    let text = ""
+    for block in plan.blocks {
+        text.push("${hex(block.address)} ${block.name} size ${block.size} align ${block.align}\n")
+    }
+    for sym in plan.definitions {
+        let binding = if sym.binding == 2 { "weak" } else { "global" }
+        text.push("${hex(sym.value)} $binding ${sym.name}\n")
+    }
+    text
+}
