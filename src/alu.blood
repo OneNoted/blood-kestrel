@@ -17,6 +17,7 @@ fn arithmetic(word: u64, a: u64, b: u64) -> u64 fails { Fault } {
     let code = (word >> 12) & 7
     let high = word >> 25
     let imm = (word & 127) == 0x13
+    if !imm && high == 1 { return multiply_divide(code,a,b) }
     let y = if imm { wrap32(sign(word >> 20,12)) } else { b }
     let count = y & 31
     if !imm || code == 1 || code == 5 {
