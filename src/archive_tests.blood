@@ -1,0 +1,24 @@
+namespace kestrel
+
+fn sample_archive(data: str) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    bytes.push_bytes("!<arch>\n")
+    bytes.push_bytes(data)
+    bytes
+}
+
+test "archive reader hides indexes and handles odd lengths and extended names" {
+    let bytes = sample_archive("/               0           0     0     0       4         `\nabcd//                                              10        `\nlongname/\n/0              0           0     0     644     3         `\nabc\n#1/4            0           0     0     644     6         `\nfilexy")
+    let all = members(bytes)?
+    assert all.len() == 2 && all[0].name == "longname" && all[1].name == "file"
+    assert member_bytes(bytes,"file")?[1] == 'y'
+}
+
+test "archive reader rejects truncated members and ambiguous extraction" {
+    let odd = "a/              0           0     0     644     1         `\nx"
+    assert members(sample_archive(""))?.len() == 0
+    for data in [odd,"$odd\n$odd\n","broken",odd.replace("a/","/3"),odd.replace("1         ","9999      ")] {
+        let rejected = try { let _ = member_bytes(sample_archive(data),"a")?; false } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+}
