@@ -1,6 +1,7 @@
 namespace kestrel
 
 fn stimulate(mut cpu: Machine, e: Stimulus) fails { Invalid } {
+    if e.action == "seen" { expect_uart(cpu.serial,e.bytes)?; return }
     if e.action == "drive" { drive(mut cpu,e.mask,e.value); return }
     if e.action == "send" { receive(mut cpu,e.bytes)?; return }
     let actual = pins(cpu) & e.mask
@@ -24,6 +25,7 @@ pub fn bench(mut cpu: Machine, s: Schedule) -> str fails { Invalid } {
 }
 
 pub fn run_bench(mut cpu: Machine, s: Schedule, mut wave: Wave) -> str fails { Invalid } {
+    if wave.enabled { wave = Wave { enabled: true } }
     let cursor: u64 = 0
     let tick: u64 = 0
     let stop = "limit"
@@ -42,6 +44,7 @@ pub fn run_bench(mut cpu: Machine, s: Schedule, mut wave: Wave) -> str fails { I
     if stop != s.stop { fail Invalid { why: "bench tick $tick: expected ${s.stop}, got $stop at ${hex(cpu.pc)}" } }
     if cursor < s.events.len() { fail Invalid { why: "stopped before bench line ${s.events[cursor].line}" } }
     if s.check_uart { expect_uart(cpu.serial,s.output)? }
+    if wave.enabled && wave.latest < tick { wave.text.push("#${tick*s.period}\n") }
     "$stop ticks=$tick retired=${cpu.retired} events=$cursor pins=${hex(pins(cpu))}"
 }
 

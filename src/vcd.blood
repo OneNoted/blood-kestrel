@@ -1,6 +1,7 @@
 namespace kestrel
 
 pub struct Wave {
+    latest: u64 = 0
     enabled: bool = false
     previous: [u64;10] = [0;10]
     text: str = ""
@@ -50,6 +51,7 @@ fn wave_sample(mut wave: Wave, cpu: Machine, tick: u64, period: u64) fails { Inv
         if tick > 0 && !timestamp {
             wave.text.push("#${tick*period}\n")
             timestamp = true
+            wave.latest = tick
         }
         wave_value(mut wave.text,i,values[i])
         wave.previous[i] = values[i]

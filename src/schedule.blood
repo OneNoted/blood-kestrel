@@ -45,15 +45,16 @@ fn schedule_line(mut s: Schedule, line: Line, n: u64) fails { Invalid } {
         s.check_uart = true
         return
     }
-    if name != "send" && name != "drive" && name != "check" {
+    let serial = name == "send" || name == "seen"
+    if !serial && name != "drive" && name != "check" {
         fail Invalid { why: "unknown or repeated bench operation '$name'" }
     }
-    arity(line,if name == "send" { 2u64 } else { 3u64 })?
+    arity(line,if serial { 2u64 } else { 3u64 })?
     let tick = unsigned(line.args[0])?
     let count = s.events.len()
     if count > 0 && tick < s.events[count-1].tick { fail Invalid { why: "events must be in tick order" } }
     let event = Stimulus { line: n, tick: tick, action: name.clone() }
-    if name == "send" { event.bytes = string_bytes(line.args[1])? }
+    if serial { event.bytes = string_bytes(line.args[1])? }
     else {
         event.mask = unsigned(line.args[1])?
         event.value = unsigned(line.args[2])?

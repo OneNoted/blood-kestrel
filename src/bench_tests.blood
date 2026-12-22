@@ -42,3 +42,23 @@ test "VCD retains repeated UART writes as a changing byte count" {
     assert wave.text.contains("b01000001 I")
     assert wave.text.contains("b00000000000000000000000000000010 J")
 }
+test "serial checkpoints observe the exact transcript before the next cycle" {
+    let source = "li a0,0x10000000\nli a1,65\nsb a1,0(a0)\nsb a1,0(a0)\nebreak"
+    let cpu = boot(firmware(source)?)?
+    let s = schedule("limit 8\nstop ebreak\nseen 2,\"\"\nseen 3,\"A\"\nseen 4,\"AA\"")?
+    assert bench(mut cpu,s)?.contains("events=3")
+    let bad = try {
+        let _ = bench(mut cpu,schedule("limit 1\nstop ebreak\nseen 0,\"A\"")?)?
+        false
+    } catch { Invalid { why } => why.contains("bench line 3 tick 0") }
+    assert bad
+}
+
+test "reusing a capture resets signals and preserves the entire idle tail" {
+    let cpu = boot(firmware("wfi\nebreak")?)?
+    let wave = Wave { enabled: true }
+    let _ = run_bench(mut cpu,schedule("limit 12\nstop limit")?,mut wave)?
+    assert wave.text.ends_with("#12\n")
+    let _ = run_bench(mut cpu,schedule("limit 8\nstop limit\nperiod 3")?,mut wave)?
+    assert wave.text.ends_with("#24\n") && !wave.text.contains("#12\n")
+}
