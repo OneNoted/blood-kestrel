@@ -1,0 +1,26 @@
+namespace kestrel
+
+fn atomic_result(word: u64, old: u64, value: u64) -> u64 fails { Fault } {
+    let op = word >> 27
+    if op == 0 { return (old+value) & 0xffffffff }
+    if op == 1 { return value }
+    if op == 4 { return old ^ value }
+    if op == 8 { return old | value }
+    if op == 12 { return old & value }
+    let less = if op == 16 || op == 20 { sign(old,32) < sign(value,32) } else { old < value }
+    if op == 16 || op == 24 { return if less { old } else { value } }
+    if op == 20 || op == 28 { return if less { value } else { old } }
+    fail illegal(word)
+}
+
+fn atomic_register(mut cpu: Machine, word: u64, address: u64, value: u64) -> u64 fails { Fault } {
+    let op = word >> 27
+    if (word & 0x707f) != 0x202f || atomic_name(op) == "" || op == 2 || op == 3 { fail illegal(word) }
+    let _ = locate(cpu.mem,address,4,2)?
+    let old = try { read_data(cpu.mem,address,4)? }
+              catch { Fault { cause, value, why } => fail Fault { cause: 7, value: address, why: why } }
+    let updated = atomic_result(word,old,value)?
+    write_data(mut cpu.mem,address,4,updated)?
+    cpu.access = Transfer { pc: cpu.pc, address: address, size: 4, value: updated, write: true }
+    old
+}

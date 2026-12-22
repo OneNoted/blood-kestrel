@@ -33,3 +33,34 @@ test "ELF atomic attributes survive links with compressed assembly" {
     }
     assert architecture(isa) == "rv32i2p1_a2p1_c2p0_zaamo1p0_zalrsc1p0"
 }
+test "AMO arithmetic wraps and signed comparisons differ from unsigned" {
+    let ops = ["amoadd","amoswap","amoxor","amoor","amoand","amomin","amomax","amominu","amomaxu"]
+    let results: Vec<u64> = [2,3,0xfffffffc,0xffffffff,3,0xffffffff,3,3,0xffffffff]
+    for i in 0..ops.len() {
+        let cpu = boot(firmware("la t0,item\nli t1,3\n${ops[i]}.w.aqrl t1,t1,(t0)\nebreak\n.data\nitem: .word -1")?)?
+        let stop = run_until(mut cpu,10)
+        assert stop.cause == 3 && cpu.regs[6] == 0xffffffff
+        assert read_data(cpu.mem,cpu.regs[5],4)? == results[i]
+    }
+}
+
+test "AMO aliases and x0 still update memory exactly once" {
+    let cpu = boot(firmware("la t0,item\nmv s0,t0\namoswap.w t0,t0,(t0)\namoadd.w zero,t0,(s0)\nebreak\n.data\nitem: .word 7")?)?
+    let stop = run_until(mut cpu,10)
+    assert stop.cause == 3 && cpu.regs[5] == 7 && cpu.regs[0] == 0
+    assert read_data(cpu.mem,cpu.regs[8],4)? == cpu.regs[8]+7
+}
+
+test "AMOs check the store address before mutating state and reject peripherals" {
+    let image = firmware("amoswap.w a0,a1,(a2)\nebreak")?
+    for address in [0x80000000u64,0x80000002u64,0x10010000u64,0x10000000u64] {
+        let cpu = boot(image)?
+        cpu.regs[10] = 12
+        cpu.regs[11] = 3
+        cpu.regs[12] = address
+        let stop = run_until(mut cpu,1)
+        assert stop.cause == (if address%4 == 0 { 7u64 } else { 6u64 })
+        assert stop.value == address && cpu.access.size == 0
+        assert cpu.retired == 0 && cpu.regs[10] == 12 && cpu.serial.len() == 0
+    }
+}
