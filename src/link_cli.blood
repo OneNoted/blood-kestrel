@@ -1,0 +1,40 @@
+namespace kestrel
+
+fn input_files(args: Vec<str>, start: u64) -> Vec<Input> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<Input> = []
+    for i in start..args.len() {
+        files.push(Input { path: args[i].clone(), bytes: std.sys.Fs.read(args[i])? })
+    }
+    files
+}
+
+fn archive_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    if args[0] == "ar" {
+        let bytes = archive(input_files(args,2)?)?
+        std.sys.Fs.write(args[1],bytes)?
+    } else if args[0] == "ar-list" {
+        let all = members(std.sys.Fs.read(args[1])?)?
+        for item in all { std.sys.Stdio.println("${item.size} ${item.name}") }
+    } else {
+        let bytes = member_bytes(std.sys.Fs.read(args[1])?,args[2])?
+        std.sys.Fs.write(args[3],bytes)?
+    }
+}
+
+fn link_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    let name = args[0]
+    let begin = if name.ends_with("-map") { 2u64 } else if name == "link" { 4u64 } else { 3u64 }
+    let inputs = input_files(args,begin)?
+    if name.starts_with("flash") {
+        let config = board(std.sys.Fs.read_text(args[1])?)?
+        if name == "flash-map" { std.sys.Stdio.println(flash_map(inputs,config)?.trim()); return }
+        let image = if name == "flash" { flash_executable(inputs,config)? } else { flash_binary(inputs,config)? }
+        std.sys.Fs.write(args[2],image)?
+        return
+    }
+    let base = unsigned(args[1])?
+    if name == "link" { std.sys.Fs.write(args[3],link_executable(inputs,base,args[2])?)? }
+    else if name == "link-bin" { std.sys.Fs.write(args[2],link_binary(inputs,base)?)? }
+    else if name == "link-map" { std.sys.Stdio.println(link_map(inputs,base)?.trim()) }
+    else { std.sys.Stdio.println(link_trace(inputs,base,args[2])?.trim()) }
+}

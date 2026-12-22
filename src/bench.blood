@@ -51,7 +51,6 @@ pub fn run_bench(mut cpu: Machine, s: Schedule, mut wave: Wave) -> str fails { I
 fn bench_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
     let cold = args[0] == "bench-reset"
     let pos = if cold { 2u64 } else { 1u64 }
-    if args.len() != pos+2 && args.len() != pos+3 { fail Invalid { why: USAGE } }
     let bytes = std.sys.Fs.read(args[pos])?
     let cpu = if cold { reset(bytes,board(std.sys.Fs.read_text(args[1])?)?)? } else { boot(bytes)? }
     let s = schedule(std.sys.Fs.read_text(args[pos+1])?)?

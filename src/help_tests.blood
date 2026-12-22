@@ -1,0 +1,12 @@
+namespace kestrel
+
+test "command reference covers operational modes and validates arity before IO" {
+    let text = usage()
+    assert text.contains("link-trace BASE ENTRY INPUT ...")
+    assert text.contains("ihex|srec|bin") && text.contains("rv32im|rv32imc")
+    for cmd in commands() {
+        validate_command(cmd,cmd.minimum)?
+        let msg = try { validate_command(cmd,cmd.minimum-1)?; "" } catch { Invalid { why } => why }
+        assert msg == brief(cmd)
+    }
+}
