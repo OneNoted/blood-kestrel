@@ -20,3 +20,20 @@ test "text alignment emits nops and zero reservations are bounded" {
         assert rejected
     }
 }
+
+test "strings preserve separators, UTF-8 and escapes" {
+    let bytes = assemble("a: .asciz \"A,#:\", \"Å\\n\" # words\n.ascii \"\\x21\\0\\\"\"")?
+    let expected: Vec<u8> = [65,44,35,58,0,195,133,10,0,33,0,34]
+    assert bytes.len() == expected.len()
+    for i in 0..bytes.len() { assert bytes[i] == expected[i] }
+}
+
+test "strings reject missing delimiters and invalid escapes" {
+    for s in [".ascii \"abc",".string \"a\"b\"",".asciz \"\\x0\"",".ascii \"\\q\""] {
+        let rejected = try {
+            let _ = assemble(s)?
+            false
+        } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+}

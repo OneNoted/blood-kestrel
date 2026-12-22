@@ -57,6 +57,16 @@ fn align_section(mut section: Section, line: Line) fails { Invalid } {
 
 fn data_directive(mut section: Section, line: Line, n: u64) fails { Invalid } {
     let op = line.name
+    if op == ".ascii" || op == ".asciz" || op == ".string" {
+        if line.args.len() == 0 { fail Invalid { why: "expected a string" } }
+        for item in line.args {
+            let data = string_bytes(item)?
+            reserve(section,data.len()+(if op == ".ascii" { 0u64 } else { 1u64 }))?
+            section.data.push_bytes(data)
+            if op != ".ascii" { section.data.push(0) }
+        }
+        return
+    }
     if op == ".align" || op == ".p2align" || op == ".balign" {
         align_section(mut section,line)?
         return

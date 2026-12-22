@@ -1,8 +1,7 @@
 namespace kestrel
 
 fn strip_comment(text: str) -> str {
-    let split = text.split_once("#") ?? return text.trim()
-    split.before.trim()
+    text[0..delimiter(text,35)].trim()
 }
 
 pub fn assemble(source: str) -> Vec<u8> fails { Invalid } {

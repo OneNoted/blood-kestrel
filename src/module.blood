@@ -73,10 +73,11 @@ fn emit_instruction(mut section: Section, stmt: Line, n: u64) fails { Invalid } 
 
 fn source_line(mut section: Section, text: str, n: u64) fails { Invalid } {
     let tail = strip_comment(text)
-    while tail.contains(":") {
-        let pair = tail.split_once(":") ?? break
-        define(mut section,pair.before.trim(),n)?
-        tail = pair.after.trim()
+    loop {
+        let pos = delimiter(tail,58)
+        if pos == tail.len() { break }
+        define(mut section,tail[0..pos].trim(),n)?
+        tail = tail[pos+1..tail.len()].trim()
     }
     if tail == "" { return }
     let stmt = parse_line(tail)?

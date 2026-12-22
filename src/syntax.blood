@@ -48,16 +48,12 @@ struct Line {
 }
 
 fn parse_line(text: str) -> Line fails { Invalid } {
-    let s = text.replace("\t"," ").trim()
+    let s = text.trim()
     if s == "" { fail Invalid { why: "expected an instruction" } }
-    let split = s.split_once(" ") ?? return Line { name: s }
-    let line = Line { name: split.before }
-    for field in split.after.split(",") {
-        let arg = field.trim()
-        if arg == "" { fail Invalid { why: "empty operand" } }
-        line.args.push(arg)
-    }
-    line
+    let end: u64 = 0
+    while end < s.len() && s.byte(end) != 32 && s.byte(end) != 9 { end += 1 }
+    if end == s.len() { return Line { name: s } }
+    Line { name: s[0..end], args: operands(s[end..s.len()])? }
 }
 
 fn arity(line: Line, n: u64) fails { Invalid } {
