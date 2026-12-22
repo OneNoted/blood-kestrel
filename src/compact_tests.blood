@@ -64,3 +64,24 @@ test "compact bank and reserved register checks reject invalid operands" {
         assert rejected
     }
 }
+
+test "compressed displacement layouts are reversible" {
+    for h in [0x68u64,0x7139u64,0x42d2u64,0xdfaau64,0x5c6cu64,0xd11cu64,0xdb79u64,0xe0b5u64,0xb575u64,0x2015u64] {
+        assert encode(disassemble(h)?)? == h
+    }
+    for i in 0..256 {
+        let n = i.to_i64()*2-256
+        let half = encode("c.beqz a3,$n")?
+        assert branch_offset(expand_compact(half)?.word) == n
+    }
+}
+
+test "compressed offsets require natural scaling and fitting range" {
+    for s in ["c.lw a0,2(a2)","c.swsp a0,256(sp)","c.addi16sp sp,0","c.addi4spn a0,sp,-4","c.j 2048","c.beqz a0,-258"] {
+        let rejected = try {
+            let _ = encode(s)?
+            false
+        } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+}

@@ -1,14 +1,22 @@
 namespace kestrel
 
-fn memory_word(op: Encoding, line: Line) -> u64 fails { Invalid } {
-    arity(line,2)?
-    let data = reg(line.args[0])?
-    let address = line.args[1]
+struct Address { base: u64, offset: i64 }
+
+fn memory_address(address: str) -> Address fails { Invalid } {
     let pair = address.split_once("(") ?? fail Invalid { why: "expected offset(base)" }
     let tail = pair.after
     if !tail.ends_with(")") { fail Invalid { why: "missing ')' after base register" } }
     let rs1 = reg(tail[0..tail.len()-1].trim())?
     let offset = if pair.before == "" { 0i64 } else { integer(pair.before.trim())? }
+    Address { base: rs1, offset: offset }
+}
+
+fn memory_word(op: Encoding, line: Line) -> u64 fails { Invalid } {
+    arity(line,2)?
+    let data = reg(line.args[0])?
+    let addr = memory_address(line.args[1])?
+    let rs1 = addr.base
+    let offset = addr.offset
     let imm = bits(bounded(offset,-2048,2047)?,12)
     let base = op.base | (rs1 << 15)
     if op.form == "S" { return base | (data << 20) | store_bits(imm) }

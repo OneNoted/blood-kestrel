@@ -19,6 +19,9 @@ fn ci_imm(value: i64) -> u64 fails { Invalid } {
 
 fn compact_encode(line: Line) -> u64 fails { Invalid } {
     let op = line.name
+    if op == "c.lw" || op == "c.sw" || op == "c.lwsp" || op == "c.swsp" { return compact_mem_word(line)? }
+    if op == "c.addi4spn" || op == "c.addi16sp" { return compact_stack_word(line)? }
+    if op == "c.j" || op == "c.jal" || op == "c.beqz" || op == "c.bnez" { return compact_jump_word(line)? }
     let a = line.args
     if op == "c.nop" { arity(line,0)?; return 1 }
     if op == "c.ebreak" { arity(line,0)?; return 0x9002 }
