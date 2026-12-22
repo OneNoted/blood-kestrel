@@ -81,3 +81,35 @@ test "DWARF string offsets cannot escape the declared section" {
     let failed = try { let _ = line_header(bytes,mut unit,tables)?; false } catch { Invalid { why } => why != "" }
     assert failed
 }
+test "LEB encodings round trip prefix boundaries and signed extremes" {
+    let values: Vec<i64> = [-2147483648,-4096,-129,-128,-65,-64,-1,0,1,63,64,127,128,255,2147483647]
+    for n in values {
+        let out: Vec<u8> = []
+        emit_sleb(mut out,n)
+        emit_uleb(mut out,bits(n,32))
+        let c = Cursor { end: out.len() }
+        assert sleb(out,mut c)? == n && uleb(out,mut c)? == bits(n,32) && c.pos == c.end
+    }
+}
+
+test "Line writer preserves state changes and starts new relocatable sequences at gaps" {
+    let map = SourceMap { paths: ["a.s","b.c"] }
+    map.ranges.push(LineRange { first: Location { address: 0, line: 500, column: 7, file: 0, statement: false }, end: 4 })
+    map.ranges.push(LineRange { first: Location { address: 4, line: 495, column: 6, file: 1, statement: true }, end: 30 })
+    map.ranges.push(LineRange { first: Location { address: 30, line: 1, column: 0, file: 0, statement: false }, end: 32 })
+    map.ranges.push(LineRange { first: Location { address: 42, line: 0, file: 0, statement: true }, end: 44 })
+    let out: Vec<u8> = []
+    let starts = write_lines(mut out,map)?
+    assert starts.len() == 2 && read32(out,starts[1])? == 42
+    let c = Cursor { pos: 4, end: 4+read32(out,0)? }
+    let decoded = SourceMap {}
+    interpret_lines(mut decoded,out,mut c,DwarfStrings {})?
+    assert decoded.ranges.len() == map.ranges.len()
+    for i in 0..decoded.ranges.len() {
+        let a = map.ranges[i]
+        let b = decoded.ranges[i]
+        assert a.first.address == b.first.address && a.end == b.end
+        assert a.first.statement == b.first.statement
+        assert location_name(map,a.first) == location_name(decoded,b.first)
+    }
+}

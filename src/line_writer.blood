@@ -1,0 +1,97 @@
+namespace kestrel
+
+fn emit_uleb(mut out: Vec<u8>, value: u64) {
+    let n = value
+    while n >= 128 {
+        out.push((128 | (n & 127)).to_u8())
+        n = n >> 7
+    }
+    out.push(n.to_u8())
+}
+
+fn emit_sleb(mut out: Vec<u8>, value: i64) {
+    let n = value
+    loop {
+        let digit = (n%128+128)%128
+        n = (n-digit)/128
+        if (n == 0 && digit < 64) || (n == -1 && digit >= 64) {
+            out.push(digit.to_u8())
+            return
+        }
+        out.push((digit+128).to_u8())
+    }
+}
+
+fn line_prologue(mut out: Vec<u8>, paths: Vec<str>) fails { Invalid } {
+    let at = out.len()
+    let prefix: Vec<u8> = [0,0,0,0,4,0,0,0,0,0,1,1,1,251,14,13,0,1,1,1,1,0,0,0,1,0,0,1,0]
+    out.push_bytes(prefix)
+    for path in paths {
+        if path == "" || path.len() > 4096 { fail Invalid { why: "invalid line file name" } }
+        for i in 0..path.len() {
+            if path.byte(i) < 32 || path.byte(i) == 127 { fail Invalid { why: "control byte in source path" } }
+        }
+        let _ = intern(mut out,path)
+        for i in 0..3 { out.push(0) }
+    }
+    out.push(0)
+    let size = out.len()-at-10
+    patch32(mut out,at+6,size)?
+}
+
+fn line_operand(mut out: Vec<u8>, op: u8, value: u64) {
+    out.push(op)
+    emit_uleb(mut out,value)
+}
+
+fn line_delta(mut out: Vec<u8>, from: Location, to: Location) {
+    if to.statement != from.statement { out.push(6) }
+    if to.file != from.file { line_operand(mut out,4,to.file) }
+    if to.column != from.column { line_operand(mut out,5,to.column) }
+    let distance = to.address-from.address
+    let lines = to.line-from.line
+    if lines >= -5 && lines <= 8 {
+        let opcode = 13+distance*14+(lines+5).to_u64()
+        if opcode <= 255 { out.push(opcode.to_u8()); return }
+    }
+    if lines != 0 { out.push(3); emit_sleb(mut out,lines) }
+    if distance != 0 { line_operand(mut out,2,distance) }
+    out.push(1)
+}
+
+fn write_lines(mut out: Vec<u8>, map: SourceMap) -> Vec<u64> fails { Invalid } {
+    let starts: Vec<u64> = []
+    if map.ranges.len() == 0 { return starts }
+    let start = out.len()
+    line_prologue(mut out,map.paths)?
+    let prev = Location { statement: true }
+    for i in 0..map.ranges.len() {
+        let row = map.ranges[i]
+        let next = row.first
+        if next.file >= map.paths.len() || row.end <= next.address || row.end > 4294967295 {
+            fail Invalid { why: "invalid output line range" }
+        }
+        if i == 0 || map.ranges[i-1].end != next.address {
+            out.push(0)
+            out.push(5)
+            out.push(2)
+            starts.push(out.len())
+            emit32(mut out,next.address)
+            prev = Location { address: next.address, statement: true }
+        }
+        next.file += 1
+        let _ = bounded(next.line-prev.line,-2147483648,2147483647)?
+        line_delta(mut out,prev,next)
+        prev = next
+        if i+1 == map.ranges.len() || map.ranges[i+1].first.address != row.end {
+            line_operand(mut out,2,row.end-next.address)
+            out.push(0)
+            out.push(1)
+            out.push(1)
+        }
+        if out.len() > 16777216 { fail Invalid { why: "output line data exceeds 16 MiB" } }
+    }
+    let size = out.len()-start-4
+    patch32(mut out,start,size)?
+    starts
+}
