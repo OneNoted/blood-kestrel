@@ -38,6 +38,7 @@ fn commands() -> Vec<Command> {
         cli("Images","convert","ihex|srec|bin IMAGE OUTPUT [FILL]",3,4),
         cli("Images","compare","EXPECTED ACTUAL",2,2),
         cli("Simulation","run","INPUT.elf [LIMIT [RX.bin]]",1,3),
+        cli("Simulation","cluster","INPUT.elf HARTS [LIMIT [QUANTUM [SEED]]]",2,5),
         cli("Simulation","reset","BOARD INPUT.elf [LIMIT [RX.bin]]",2,4),
         cli("Simulation","run-image","BOARD rv32im|rv32imc IMAGE [LIMIT [RX.bin]]",3,5),
         cli("Simulation","debug","INPUT.elf SCRIPT [RX.bin]",2,3),

@@ -1,0 +1,37 @@
+namespace kestrel
+
+test "Round robin interference causes retries and every increment commits exactly once" {
+    let bytes = firmware("la t0,item\nretry: lr.w.aq t1,(t0)\naddi t1,t1,1\nsc.w.rl t2,t1,(t0)\nbnez t2,retry\nebreak\n.data\nitem: .word 0")?
+    let s = cluster(bytes,4)?
+    assert run_cluster(mut s,HartSchedule {})?
+    assert read_data(s.cpu.mem,s.harts[0].regs[5],4)? == 4
+    for i in 0..4 {
+        assert s.harts[i].sc_success == 1 && s.harts[i].sc_failure == i
+        assert s.harts[i].invalidations == i
+    }
+    let serial = cluster(bytes,4)?
+    assert run_cluster(mut serial,HartSchedule { quantum: 10 })?
+    for hart in serial.harts { assert hart.sc_success == 1 && hart.sc_failure == 0 }
+}
+
+test "Seeded rounds are reproducible and each runnable hart receives time" {
+    let image = firmware("csrr a0,mhartid\naddi a0,a0,65\nli t0,0x10000000\nsb a0,0(t0)\nebreak")?
+    for seed in [11u64,50u64,0xffffffffu64] {
+        let a = cluster(image,8)?
+        let b = cluster(image,8)?
+        let options = HartSchedule { seed: seed, quantum: 7 }
+        assert run_cluster(mut a,options)? && run_cluster(mut b,options)?
+        expect_uart(a.cpu.serial,b.cpu.serial)?
+        assert a.cpu.serial.len() == 8 && a.ticks == 32
+        assert cluster_report(a,options) == cluster_report(b,options)
+    }
+}
+
+test "Global budget limits sleep loops and errors name the faulting hart" {
+    let s = cluster(firmware("wfi")?,3)?
+    assert !run_cluster(mut s,HartSchedule { limit: 19 })?
+    assert s.ticks == 19 && s.harts[0].control.cycles == 7
+    let bad = cluster(firmware("csrr a0,mhartid\nbeqz a0,done\nlw t0,0(zero)\ndone: ebreak")?,2)?
+    let message = try { let _ = run_cluster(mut bad,HartSchedule {})?; "" } catch { Invalid { why } => why }
+    assert message.contains("hart 1 tick") && message.contains("cause=5")
+}
