@@ -26,3 +26,28 @@ test "invalid shifts, products, parentheses, divisors and token tails fail clean
         assert rejected
     }
 }
+test "mutable constants affect only later expressions and preserve identifier boundaries" {
+    let source = ".equ SCALE,1<<2\n.set N,3\n.word N*SCALE\n.set N,N+1\n.word N*SCALE\n.ascii \"N\"\n.balign 4\nNtail: .word Ntail+SCALE"
+    let bytes = assemble_at(source,0x1000)?
+    assert read32(bytes,0)? == 12 && read32(bytes,4)? == 16
+    assert bytes[8] == 78 && read32(bytes,12)? == 0x1010
+}
+
+test "absolute symbols retain their export binding when linked from another unit" {
+    let defs = input_object("defs",".globl DEVICE\n.equiv DEVICE,0x10000000")?
+    let body = input_object("body",".word DEVICE")?
+    let data = link_binary([body,defs],0x1000)?
+    assert read32(data,0)? == 0x10000000
+}
+
+test "constants require distinct names and earlier definitions" {
+    for s in [".equ a0,2",".equ A,2\n.set A,1",".set A,1\nA: nop","A: nop\n.equ A,2",".word A\n.set A,1",".set A,B\n.set B,2"] {
+        let bad = try { let _ = assemble(s)?; false } catch { Invalid { why } => why.contains("line") }
+        assert bad
+    }
+}
+
+test "remainder and compound relocation addends preserve signs after substitution" {
+    let bytes = assemble_at(".equ N,4\nbase: .word 11%N,base-N+2",0x1000)?
+    assert read32(bytes,0)? == 3 && read32(bytes,4)? == 0xffe
+}

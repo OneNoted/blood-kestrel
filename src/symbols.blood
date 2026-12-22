@@ -25,7 +25,7 @@ fn declaration(mut m: Module, name: str) -> u64 fails { Invalid } {
 
 fn size_expression(section: Section, text: str) -> u64 fails { Invalid } {
     let value = text.replace(" ","").replace("\t","")
-    if !value.starts_with(".-") { return unsigned(text)? }
+    if !value.starts_with(".-") { return absolute_size(text)? }
     let name = value[2..value.len()]
     for l in section.labels {
         if l.name == name { return section.data.len()-l.offset }

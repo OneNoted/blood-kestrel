@@ -1,6 +1,7 @@
 namespace kestrel
 
 struct Module {
+    constants: Map<str,Constant> = Map.new<str,Constant>()
     isa: Extensions = Extensions {}
     sections: Vec<Section> = []
     declarations: Vec<Symbol> = []

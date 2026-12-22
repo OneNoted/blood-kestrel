@@ -36,6 +36,7 @@ fn validate_name(s: str) fails { Invalid } {
 
 fn define(mut m: Module, name: str, line: u64) fails { Invalid } {
     validate_name(name)?
+    if m.constants.lookup(name) is .Some(_) { fail Invalid { why: "label conflicts with constant" } }
     for section in m.sections {
         for label in section.labels {
             if label.name == name { fail Invalid { why: "duplicate label '$name', first defined on line ${label.line}" } }
@@ -89,7 +90,13 @@ fn source_line(mut m: Module, text: str, n: u64) fails { Invalid } {
     }
     if tail == "" { return }
     let stmt = parse_line(tail)?
+    if stmt.name == ".equ" || stmt.name == ".equiv" || stmt.name == ".set" {
+        define_constant(mut m,stmt)?
+        return
+    }
+    if stmt.name == ".size" && stmt.args.len() == 2 { stmt.args[1] = substitute(m,stmt.args[1]) }
     if section_directive(mut m,stmt)? { return }
+    expand_constants(m,mut stmt)
     let i = m.active
     if stmt.name.starts_with(".") {
         let start = m.sections[i].data.len()

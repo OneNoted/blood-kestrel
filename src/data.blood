@@ -7,8 +7,8 @@ fn symbolic(target: str, kind: u64, n: u64, at: u64) -> Fixup fails { Invalid } 
         let c = target.byte(i)
         if c != '+' && c != '-' { continue }
         name = target[0..i].trim()
-        let magnitude = unsigned(target[i+1..target.len()].trim())?.to_i64()
-        addend = bounded(if c == '+' { magnitude } else { -magnitude },-2147483648,2147483647)?
+        let value = integer(target[i..target.len()])?
+        addend = bounded(value,-2147483648,2147483647)?
         break
     }
     validate_name(name)?
