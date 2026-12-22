@@ -1,5 +1,9 @@
 namespace kestrel
 
+fn payload_offset(block: Block, address: u64, base: u64) -> u64 {
+    block.physical-base+(address-block.address)
+}
+
 fn image_bytes(plan: Plan, inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Invalid } {
     let image: Vec<u8> = []
     for group in 0..3 {
@@ -8,10 +12,14 @@ fn image_bytes(plan: Plan, inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Inv
             for j in 0..unit.elf.sections.len() {
                 let h = unit.elf.sections[j]
                 if block_index(h)? != group || h.size == 0 { continue }
-                let dest = unit.starts[j]-base
+                let dest = payload_offset(plan.blocks[group],unit.starts[j],base)
                 while image.len() < dest { image.push(0) }
                 image.push_bytes(inputs[i].bytes.slice(h.offset,h.offset+h.size))
             }
+        }
+        let block = plan.blocks[group]
+        if block.size > 0 {
+            while image.len() < block.physical-base+block.size { image.push(0) }
         }
     }
     image
@@ -34,7 +42,7 @@ fn relocate(mut image: Vec<u8>, plan: Plan, unit: Unit, base: u64, rel: Relocati
     if rel.kind == 44 || rel.kind == 45 { size = 2 }
     if h.kind == 8 || rel.offset+size > h.size { fail Invalid { why: "relocation exceeds stored section" } }
     let pc = unit.starts[rel.section]+rel.offset
-    let at = pc-base
+    let at = payload_offset(plan.blocks[block_index(h)?],pc,base)
     let target = resolve_symbol(plan,unit,rel.symbol)?
     if rel.kind == 24 || rel.kind == 25 {
         if rel.addend != 0 { fail Invalid { why: "unsupported PC-relative low addend" } }
