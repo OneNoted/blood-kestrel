@@ -50,3 +50,23 @@ test "invalid immediates are not silently masked" {
         assert rejected
     }
 }
+
+test "store and control offsets retain every sign and position bit" {
+    for s in ["sb t1,-2048(a5)","sw x0,2047(fp)","jalr zero,(ra)","bge a2,a3,-4096","beq x1,x2,4094","jal ra,-1048576","jal zero,1048574","fence rw,w","ecall","ebreak","fence.i"] {
+        let w = encode(s)?
+        assert encode(disassemble(w)?)? == w
+    }
+    assert encode("jalr zero,0(ra)")? == 0x00008067
+    assert encode("sw ra,12(sp)")? == 0x00112623
+    assert encode("bne a0,zero,-4")? == 0xfe051ee3
+}
+
+test "odd displacements and invalid offset bases fail" {
+    for s in ["jal ra,3","bltu x1,x2,-1","lw a0,4","sw x1,0(x32)","fence wr,r"] {
+        let rejected = try {
+            let _ = encode(s)?
+            false
+        } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+}

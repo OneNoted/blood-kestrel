@@ -24,6 +24,20 @@ fn encodings() -> Vec<Encoding> {
     table.push(Encoding { name: "srai", base: 0x40005013, form: "shift" })
     table.push(Encoding { name: "lui", base: 0x37, form: "U" })
     table.push(Encoding { name: "auipc", base: 0x17, form: "U" })
+    let loads = ["lb","lh","lw","","lbu","lhu"]
+    let stores = ["sb","sh","sw"]
+    let branches = ["beq","bne","","","blt","bge","bltu","bgeu"]
+    for i in 0..8 {
+        if i < 6 && i != 3 { table.push(Encoding { name: loads[i].clone(), base: 3 | (i << 12), form: "load" }) }
+        if i < 3 { table.push(Encoding { name: stores[i].clone(), base: 0x23 | (i << 12), form: "S" }) }
+        if i != 2 && i != 3 { table.push(Encoding { name: branches[i].clone(), base: 0x63 | (i << 12), form: "B" }) }
+    }
+    table.push(Encoding { name: "jal", base: 0x6f, form: "J" })
+    table.push(Encoding { name: "jalr", base: 0x67, form: "load" })
+    table.push(Encoding { name: "ecall", base: 0x73, form: "fixed" })
+    table.push(Encoding { name: "ebreak", base: 0x100073, form: "fixed" })
+    table.push(Encoding { name: "fence.i", base: 0x100f, form: "fixed" })
+    table.push(Encoding { name: "fence", base: 15, form: "fence" })
     table
 }
 
@@ -31,6 +45,22 @@ pub fn encode(text: str) -> u64 fails { Invalid } {
     let line = parse_line(text)?
     for op in encodings() {
         if op.name != line.name { continue }
+        if op.form == "fixed" { arity(line,0)?; return op.base }
+        if op.form == "fence" {
+            if line.args.len() == 0 { return 0x0ff0000f }
+            arity(line,2)?
+            return op.base | (fence_set(line.args[0])? << 24) | (fence_set(line.args[1])? << 20)
+        }
+        if op.form == "S" || op.form == "load" { return memory_word(op,line)? }
+        if op.form == "B" {
+            arity(line,3)?
+            let registers = (reg(line.args[0])? << 15) | (reg(line.args[1])? << 20)
+            return op.base | registers | branch_bits(integer(line.args[2])?)?
+        }
+        if op.form == "J" {
+            arity(line,2)?
+            return op.base | (reg(line.args[0])? << 7) | jump_bits(integer(line.args[1])?)?
+        }
         if op.form == "U" {
             arity(line,2)?
             let imm = bounded(integer(line.args[1])?,0,1048575)?
@@ -49,8 +79,10 @@ pub fn encode(text: str) -> u64 fails { Invalid } {
 }
 
 fn op_mask(form: str) -> u64 {
-    if form == "U" { return 0x7f }
-    if form == "I" { return 0x707f }
+    if form == "fixed" { return 0xffffffff }
+    if form == "fence" { return 0xf00fffff }
+    if form == "U" || form == "J" { return 0x7f }
+    if form == "I" || form == "load" || form == "S" || form == "B" { return 0x707f }
     0xfe00707f
 }
 
@@ -61,6 +93,17 @@ pub fn disassemble(word: u64) -> str fails { Invalid } {
         let rd = (word >> 7) & 31
         let rs1 = (word >> 15) & 31
         let rs2 = (word >> 20) & 31
+        if op.form == "fixed" { return op.name.clone() }
+        if op.form == "fence" {
+            let from = set_name((word >> 24) & 15)
+            let to = set_name((word >> 20) & 15)
+            if from == "" || to == "" { break }
+            return "fence $from, $to"
+        }
+        if op.form == "load" { return "${op.name} x$rd, ${sign(word >> 20,12)}(x$rs1)" }
+        if op.form == "S" { return "${op.name} x$rs2, ${store_offset(word)}(x$rs1)" }
+        if op.form == "B" { return "${op.name} x$rs1, x$rs2, ${branch_offset(word)}" }
+        if op.form == "J" { return "jal x$rd, ${jump_offset(word)}" }
         if op.form == "U" { return "${op.name} x$rd, ${word >> 12}" }
         if op.form == "I" { return "${op.name} x$rd, x$rs1, ${sign(word >> 20,12)}" }
         if op.form == "shift" { return "${op.name} x$rd, x$rs1, $rs2" }
