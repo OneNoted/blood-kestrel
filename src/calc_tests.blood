@@ -98,3 +98,17 @@ test "object generation never leaves missing numeric targets as external symbols
         assert bad
     }
 }
+test "same-section distances fold after forward compact labels and data positions settle" {
+    let source = ".rodata\n.word end-start,start-end+1\nbase: .half .-base,.-base\n.byte tail-.\ntail: .byte 0\n.text\nstart: c.nop\nnop\nend: c.ebreak"
+    let bytes = assemble(source)?
+    assert read32(bytes,8)? == 6 && read32(bytes,12)? == 0xfffffffb
+    assert read16(bytes,16)? == 0 && read16(bytes,18)? == 2 && bytes[20] == 1
+    assert read_elf(object(source)?)?.relocations.len() == 0
+}
+
+test "unresolved, oversized and cross-section label distances preserve line context" {
+    for s in ["a: .word b-a","a: .byte b-a\n.zero 255\nb: nop","a: .word b-a\n.data\nb: .byte 0"] {
+        let rejected = try { let _ = object(s)?; false } catch { Invalid { why } => why.contains("line 1") }
+        assert rejected
+    }
+}

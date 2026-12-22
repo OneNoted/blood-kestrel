@@ -1,0 +1,74 @@
+namespace kestrel
+
+struct Difference {
+    first: str
+    second: str
+    addend: i64
+    line: u64
+    offset: u64
+    width: u64
+}
+
+fn distance_item(mut section: Section, item: str, width: u64, n: u64) -> bool fails { Invalid } {
+    let pair = item.split_once("-") ?? return false
+    let second = pair.after.trim()
+    if second == "" || !symbol_start(second.byte(0)) { return false }
+    if section.name == ".bss" { fail Invalid { why: "label difference in .bss" } }
+    let first = pair.before.trim()
+    if first != "." { validate_name(first)? }
+    let end: u64 = 0
+    while end < second.len() && name_byte(second.byte(end)) { end += 1 }
+    let extra = second[end..second.len()].trim()
+    let addend: i64 = 0
+    if extra != "" {
+        if !extra.starts_with("+") && !extra.starts_with("-") {
+            fail Invalid { why: "expected a signed addend after label difference" }
+        }
+        addend = integer(extra)?
+    }
+    section.differences.push(Difference {
+        first: first, second: second[0..end], addend: addend
+        line: n, offset: section.data.len(), width: width
+    })
+    for i in 0..width { section.data.push(0) }
+    true
+}
+
+@derive(Copy)
+struct Position {
+    section: u64
+    offset: u64
+}
+
+fn position_of(m: Module, name: str, here: Position) -> Position fails { Invalid } {
+    if name == "." { return here }
+    for i in 0..m.sections.len() {
+        for label in m.sections[i].labels {
+            if label.name == name { return Position { section: i, offset: label.offset } }
+        }
+    }
+    fail Invalid { why: "undefined label '$name' in difference" }
+}
+
+fn distance_bits(m: Module, section: u64, diff: Difference) -> u64 fails { Invalid } {
+    let here = Position { section: section, offset: diff.offset }
+    let left = position_of(m,diff.first,here)?
+    let right = position_of(m,diff.second,here)?
+    if left.section != right.section { fail Invalid { why: "label difference crosses sections" } }
+    let value = left.offset.to_i64()-right.offset.to_i64()+diff.addend
+    let limit = 1i64 << (8*diff.width)
+    bits(bounded(value,-(limit/2),limit-1)?,8*diff.width)
+}
+
+fn resolve_distances(mut m: Module) fails { Invalid } {
+    for i in 0..m.sections.len() {
+        for j in 0..m.sections[i].differences.len() {
+            let diff = m.sections[i].differences[j]
+            let value = try { distance_bits(m,i,diff)? }
+                        catch { Invalid { why } => fail Invalid { why: "line ${diff.line}: $why" } }
+            for k in 0..diff.width {
+                m.sections[i].data[diff.offset+k] = ((value >> (8*k)) & 255).to_u8()
+            }
+        }
+    }
+}

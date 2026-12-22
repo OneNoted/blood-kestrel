@@ -15,6 +15,7 @@ struct Fixup {
 }
 
 struct Section {
+    differences: Vec<Difference> = []
     align: u64 = 4
     name: str = ".text"
     data: Vec<u8> = []
@@ -141,5 +142,6 @@ fn parse_module(source: str) -> Module fails { Invalid } {
         catch { Invalid { why } => fail Invalid { why: "line $n: $why" } }
     }
     check_numbered(m)?
+    resolve_distances(mut m)?
     m
 }

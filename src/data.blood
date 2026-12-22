@@ -21,6 +21,7 @@ fn reserve(section: Section, count: u64) fails { Invalid } {
 
 fn emit_value(mut section: Section, item: str, width: u64, n: u64) fails { Invalid } {
     reserve(section,width)?
+    if symbol_start(item.byte(0)) && distance_item(mut section,item,width,n)? { return }
     if width == 4 && symbol_start(item.byte(0)) {
         let fix = symbolic(item,1,n,section.data.len())?
         section.fixups.push(move fix)
