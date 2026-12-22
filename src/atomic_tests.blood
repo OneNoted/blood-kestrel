@@ -110,3 +110,20 @@ test "LR and failed SC still check natural alignment and permissions" {
         assert cpu.retired == 0 && cpu.access.size == 0
     }
 }
+test "AMO watchpoints report a single transaction with both memory values" {
+    let image = firmware("la t0,item\nli t1,4\namoadd.w zero,t1,(t0)\nebreak\n.data\nitem: .word 2")?
+    for mode in ["r","w","rw"] {
+        let d = debugger(image)?
+        let report = debug_script(mut d,"profile on\nwatch $mode,item+1,2\ncontinue\nexpect stop,watch\ntrace 1\nprofile")?
+        assert report.contains("watch atomic") && report.contains("old=0x00000002 value=0x00000006")
+        assert report.contains("reads=1 writes=1")
+        assert command(mut d,"continue")?.starts_with("ebreak")
+    }
+}
+
+test "Reservations persist across debugger stops and failed SC emits no write" {
+    let image = firmware("la t0,item\nlr.w t1,(t0)\nsc.w t2,t1,(t0)\nsc.w t2,t1,(t0)\nebreak\n.data\nitem: .word 1")?
+    let d = debugger(image)?
+    let log = debug_script(mut d,"watch rw,item,4\ncontinue\nreservation item\ncontinue\nreservation none\ncontinue\nexpect stop,ebreak\nexpect t2,1")?
+    assert log.contains("reservation 0x") && log.contains("<item>") && log.contains("watch write")
+}

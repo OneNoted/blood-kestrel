@@ -2,6 +2,8 @@ namespace kestrel
 
 @derive(Copy)
 struct Transfer {
+    atomic: bool = false
+    old: u64 = 0
     pc: u64 = 0
     address: u64 = 0
     size: u64 = 0
@@ -37,7 +39,7 @@ fn matches_watch(d: Debugger) -> bool {
     let tx = d.cpu.access
     if tx.size == 0 { return false }
     for watch in d.watches {
-        if tx.write && !watch.writes { continue }
+        if tx.write && !tx.atomic && !watch.writes { continue }
         if !tx.write && !watch.reads { continue }
         if tx.address+tx.size > watch.start && tx.address < watch.end { return true }
     }
@@ -45,6 +47,18 @@ fn matches_watch(d: Debugger) -> bool {
 }
 
 fn transfer_description(tx: Transfer) -> str {
+    if tx.atomic { return "atomic ${hex(tx.address)} size=${tx.size} old=${hex(tx.old)} value=${hex(tx.value)}" }
     let op = if tx.write { "write" } else { "read" }
     "$op ${hex(tx.address)} size=${tx.size} value=${hex(tx.value)}"
+}
+fn reservation_command(d: Debugger, line: Line) -> str fails { Invalid } {
+    let current = d.cpu.reservation
+    let name = if current == NO_RESERVATION { "none" } else { identify(d,current) }
+    if line.args.len() > 0 {
+        arity(line,1)?
+        let arg = line.args[0]
+        let wanted = if arg == "none" { NO_RESERVATION } else { debug_address(d,arg)? }
+        if current != wanted { fail Invalid { why: "expected reservation $arg, got $name" } }
+    }
+    "reservation $name"
 }

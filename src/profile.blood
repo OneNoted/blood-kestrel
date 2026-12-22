@@ -31,7 +31,7 @@ fn sample(mut p: Profile, cpu: Machine, pc: u64, retired: bool) {
     if cpu.last.size == 2 { p.compact += 1 }
     if cpu.access.size != 0 {
         if cpu.access.write { p.writes += 1 }
-        else { p.reads += 1 }
+        if !cpu.access.write || cpu.access.atomic { p.reads += 1 }
     }
     if p.slots.lookup(pc) is .Some(i) {
         p.sites[i].count += 1

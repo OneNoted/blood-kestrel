@@ -27,7 +27,7 @@ fn atomic_register(mut cpu: Machine, word: u64, address: u64, value: u64) -> u64
     let updated = atomic_result(word,old,value)?
     write_data(mut cpu.mem,address,4,updated)?
     invalidate_reservation(mut cpu,address,4)
-    cpu.access = Transfer { pc: cpu.pc, address: address, size: 4, value: updated, write: true }
+    cpu.access = Transfer { pc: cpu.pc, address: address, size: 4, value: updated, write: true, atomic: true, old: old }
     old
 }
 const NO_RESERVATION: u64 = 4294967296

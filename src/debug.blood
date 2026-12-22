@@ -68,6 +68,7 @@ pub fn command(mut d: Debugger, text: str) -> str fails { Invalid } {
         return "queued ${pending.len()} bytes"
     }
     if line.name == "profile" { return profile_command(mut d,line)? }
+    if line.name == "reservation" { return reservation_command(d,line)? }
     if line.name == "branches" { return branch_profile(d,line)? }
     if line.name == "coverage" { return coverage_command(d,line)? }
     if line.name == "bt" { arity(line,0)?; return backtrace(d) }
