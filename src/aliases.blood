@@ -1,0 +1,66 @@
+namespace kestrel
+
+fn alias(line: Line) -> Line fails { Invalid } {
+    let name = line.name
+    let a = line.args
+    if name == "nop" || name == "ret" {
+        arity(line,0)?
+        if name == "nop" { return parse_line("addi zero,zero,0")? }
+        return parse_line("jalr zero,0(ra)")?
+    }
+    if name == "j" || (name == "jal" && a.len() == 1) {
+        arity(line,1)?
+        let rd = if name == "j" { "zero" } else { "ra" }
+        return Line { name: "jal", args: [rd,a[0].clone()] }
+    }
+    if name == "jr" || (name == "jalr" && a.len() == 1) {
+        arity(line,1)?
+        let rd = if name == "jr" { "zero" } else { "ra" }
+        return Line { name: "jalr", args: [rd,"0(${a[0]})"] }
+    }
+    if name == "jalr" && a.len() == 3 {
+        return Line { name: "jalr", args: [a[0].clone(),"${a[2]}(${a[1]})"] }
+    }
+    let unary = ["mv","not","neg","seqz","snez","sltz","sgtz"]
+    let instr = ["addi","xori","sub","sltiu","sltu","slt","slt"]
+    let tail = ["0","-1","","1","","zero",""]
+    for i in 0..unary.len() {
+        if name != unary[i] { continue }
+        arity(line,2)?
+        if tail[i] == "" { return Line { name: instr[i].clone(), args: [a[0].clone(),"zero",a[1].clone()] } }
+        return Line { name: instr[i].clone(), args: [a[0].clone(),a[1].clone(),tail[i].clone()] }
+    }
+    let zero = ["beqz","bnez","bltz","bgez","blez","bgtz"]
+    let branch = ["beq","bne","blt","bge","bge","blt"]
+    for i in 0..zero.len() {
+        if name != zero[i] { continue }
+        arity(line,2)?
+        if i >= 4 { return Line { name: branch[i].clone(), args: ["zero",a[0].clone(),a[1].clone()] } }
+        return Line { name: branch[i].clone(), args: [a[0].clone(),"zero",a[1].clone()] }
+    }
+    let reversed = ["bgt","ble","bgtu","bleu"]
+    let regular = ["blt","bge","bltu","bgeu"]
+    for i in 0..reversed.len() {
+        if name != reversed[i] { continue }
+        arity(line,3)?
+        return Line { name: regular[i].clone(), args: [a[1].clone(),a[0].clone(),a[2].clone()] }
+    }
+    line.clone()
+}
+
+fn hi20(value: u64) -> u64 { ((value+2048) >> 12) & 1048575 }
+fn lo12(value: u64) -> i64 { sign(value & 4095,12) }
+
+fn load_immediate(mut section: Section, line: Line) fails { Invalid } {
+    arity(line,2)?
+    let rd = reg(line.args[0])?
+    let n = bounded(integer(line.args[1])?,-2147483648,4294967295)?
+    let value = bits(n,32)
+    let hi = hi20(value)
+    let lo = bits(lo12(value),12)
+    if hi != 0 { emit32(mut section.data,(hi << 12) | (rd << 7) | 0x37) }
+    if hi == 0 || lo != 0 {
+        let base: u64 = if hi == 0 { 0 } else { rd }
+        emit32(mut section.data,(lo << 20) | (base << 15) | (rd << 7) | 0x13)
+    }
+}

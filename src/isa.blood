@@ -42,7 +42,7 @@ fn encodings() -> Vec<Encoding> {
 }
 
 pub fn encode(text: str) -> u64 fails { Invalid } {
-    encode_line(parse_line(text)?)?
+    encode_line(alias(parse_line(text)?)?)?
 }
 
 fn encode_line(line: Line) -> u64 fails { Invalid } {

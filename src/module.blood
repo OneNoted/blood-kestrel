@@ -54,7 +54,8 @@ fn fixup_kind(name: str) -> u64 {
 }
 
 fn emit_instruction(mut section: Section, stmt: Line, n: u64) fails { Invalid } {
-    let line = stmt.clone()
+    if stmt.name == "li" { load_immediate(mut section,stmt)?; return }
+    let line = alias(stmt)?
     let kind = fixup_kind(line.name)
     if kind != 0 && line.args.len() > 0 {
         let last = line.args.len()-1
