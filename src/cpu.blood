@@ -1,0 +1,35 @@
+namespace kestrel
+
+pub struct Machine {
+    mem: Memory
+    pc: u64
+    regs: [u64;32] = [0;32]
+    retired: u64 = 0
+}
+
+pub fn boot(bytes: Vec<u8>) -> Machine fails { Invalid } {
+    let mem = load(bytes)?
+    let entry = mem.entry
+    Machine { mem: move mem, pc: entry }
+}
+
+fn register(cpu: Machine, index: u64) -> u64 {
+    if index == 0 { 0 } else { cpu.regs[index] }
+}
+
+pub fn step(mut cpu: Machine) fails { Fault } {
+    let word = fetch(cpu.mem,cpu.pc)?
+    let opcode = word & 127
+    let rd = (word >> 7) & 31
+    let a = register(cpu,(word >> 15) & 31)
+    let b = register(cpu,(word >> 20) & 31)
+    let next = (cpu.pc+4) & 0xffffffff
+    let value: u64 = 0
+    if opcode == 0x37 { value = word & 0xfffff000 }
+    else if opcode == 0x17 { value = (cpu.pc+(word & 0xfffff000)) & 0xffffffff }
+    else if opcode == 0x13 || opcode == 0x33 { value = arithmetic(word,a,b)? }
+    else { fail illegal(word) }
+    if rd != 0 { cpu.regs[rd] = value }
+    cpu.pc = next
+    cpu.retired += 1
+}

@@ -1,0 +1,23 @@
+namespace kestrel
+
+test "integer core wraps arithmetic and masks shift counts" {
+    let cpu = boot(firmware("addi x0,x0,7\nli a0,-1\naddi a1,a0,1\nli a2,36\nsll a3,a0,a2\nsrai a4,a3,2\nslt a5,a0,a1\nsltu a6,a0,a1\nauipc a7,1")?)?
+    for i in 0..9 { step(mut cpu)? }
+    assert cpu.regs[0] == 0 && cpu.regs[10] == 0xffffffff
+    assert cpu.regs[11] == 0 && cpu.regs[13] == 0xfffffff0
+    assert cpu.regs[14] == 0xfffffffc
+    assert cpu.regs[15] == 1 && cpu.regs[16] == 0
+    assert cpu.regs[17] == 0x80001020
+    assert cpu.retired == 9
+}
+
+test "illegal shift leaves destination, PC and retirement count intact" {
+    let cpu = boot(firmware("li a0,5\n.word 0x02051513")?)?
+    step(mut cpu)?
+    let rejected = try {
+        step(mut cpu)?
+        false
+    } catch { Fault { cause, value, why } => cause == 2 && value == 0x02051513 }
+    assert rejected
+    assert cpu.pc == 0x80000004 && cpu.retired == 1 && cpu.regs[10] == 5
+}
