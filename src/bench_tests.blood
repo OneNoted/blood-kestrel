@@ -1,0 +1,24 @@
+namespace kestrel
+
+test "scheduled input arrives before the instruction at the same tick" {
+    let cpu = boot(firmware("li a0,0x10000000\nlbu a1,0(a0)\nsb a1,0(a0)\nebreak")?)?
+    let s = schedule("limit 8\nstop ebreak\nsend 1,\"#\"\nuart \"#\"")?
+    assert bench(mut cpu,s)?.contains("ticks=3 retired=3")
+}
+
+test "bench events at one tick retain source order and advance during sleep" {
+    let cpu = boot(firmware("wfi\nebreak")?)?
+    let s = schedule("limit 40\nstop limit\ndrive 16,0xff,0x40\ncheck 16,64,64\ndrive 16,64,0\ncheck 40,0xff,0")?
+    assert bench(mut cpu,s)?.contains("ticks=40 retired=1 events=4")
+}
+
+test "bench rejects unsorted events, invalid masks, missed samples and early exits" {
+    for s in ["drive 2,1,1\ncheck 1,1,1","drive 1,1,2","check 0,1,1","check 3,1,0","check 6,1,0"] {
+        let cpu = boot(firmware("nop\nebreak")?)?
+        let bad = try {
+            let _ = bench(mut cpu,schedule("limit 5\nstop ebreak\n$s")?)?
+            false
+        } catch { Invalid { why } => why.contains("bench line") }
+        assert bad
+    }
+}

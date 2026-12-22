@@ -1,0 +1,73 @@
+namespace kestrel
+
+struct Stimulus {
+    line: u64
+    tick: u64
+    action: str
+    mask: u64 = 0
+    value: u64 = 0
+    bytes: Vec<u8> = []
+}
+
+pub struct Schedule {
+    events: Vec<Stimulus> = []
+    limit: u64 = 0
+    stop: str = ""
+    output: Vec<u8> = []
+    check_uart: bool = false
+}
+
+fn schedule_line(mut s: Schedule, line: Line, n: u64) fails { Invalid } {
+    let name = line.name
+    if name == "limit" && s.limit == 0 {
+        arity(line,1)?
+        s.limit = unsigned(line.args[0])?
+        if s.limit == 0 || s.limit > 1000000 { fail Invalid { why: "expected 1 through 1000000 ticks" } }
+        return
+    }
+    if name == "stop" && s.stop == "" {
+        arity(line,1)?
+        let stop = line.args[0]
+        if stop != "ebreak" && stop != "limit" { fail Invalid { why: "expected ebreak or limit" } }
+        s.stop = stop.clone()
+        return
+    }
+    if name == "uart" && !s.check_uart {
+        arity(line,1)?
+        s.output = string_bytes(line.args[0])?
+        s.check_uart = true
+        return
+    }
+    if name != "send" && name != "drive" && name != "check" {
+        fail Invalid { why: "unknown or repeated bench operation '$name'" }
+    }
+    arity(line,if name == "send" { 2u64 } else { 3u64 })?
+    let tick = unsigned(line.args[0])?
+    let count = s.events.len()
+    if count > 0 && tick < s.events[count-1].tick { fail Invalid { why: "events must be in tick order" } }
+    let event = Stimulus { line: n, tick: tick, action: name.clone() }
+    if name == "send" { event.bytes = string_bytes(line.args[1])? }
+    else {
+        event.mask = unsigned(line.args[1])?
+        event.value = unsigned(line.args[2])?
+        if (event.mask & event.value) != event.value { fail Invalid { why: "pin value sets bits outside mask" } }
+    }
+    s.events.push(move event)
+}
+
+pub fn schedule(source: str) -> Schedule fails { Invalid } {
+    let s = Schedule {}
+    let n: u64 = 0
+    for raw in source.split("\n") {
+        n += 1
+        let text = strip_comment(raw)
+        if text == "" { continue }
+        try { schedule_line(mut s,parse_line(text)?,n)? }
+        catch { Invalid { why } => fail Invalid { why: "bench line $n: $why" } }
+    }
+    if s.limit == 0 || s.stop == "" { fail Invalid { why: "bench requires limit and stop" } }
+    for event in s.events {
+        if event.tick > s.limit { fail Invalid { why: "bench line ${event.line}: event exceeds limit" } }
+    }
+    s
+}
