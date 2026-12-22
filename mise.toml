@@ -92,3 +92,6 @@ run = "python tools/macros.py"
 
 [tasks.lines]
 run = "python tools/lines.py"
+
+[tasks.link-lines]
+run = "python tools/link_lines.py"

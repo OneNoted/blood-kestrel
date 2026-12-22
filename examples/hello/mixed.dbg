@@ -1,0 +1,15 @@
+source
+break-line main.c,15
+continue
+source
+expect pc,main
+break-line start.s,21
+continue
+source
+expect pc,sum_squares
+finish
+source
+expect a0,204
+continue
+expect stop,ebreak
+expect uart,"Sum of squares = 204\n"
