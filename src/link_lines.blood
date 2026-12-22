@@ -67,9 +67,7 @@ fn unit_lines(mut out: Vec<u8>, unit: Unit, bytes: Vec<u8>) fails { Invalid } {
         debug: line_input(unit.elf,bytes,mut data,".debug_str")?
     }
     let map = SourceMap {}
-    for r in unit.elf.relocations {
-        if unit.elf.sections[r.section].name == ".debug_line" { relocate_line(mut data,mut map,unit.elf,r)? }
-    }
+    relocate_programs(mut data,mut map,unit.elf)?
     read_programs(mut map,data,mut c,strings)?
     let lines = translate_ranges(unit,map)?
     let _ = write_lines(mut out,lines)?

@@ -1,0 +1,39 @@
+namespace kestrel
+
+fn line_pair(mut data: Vec<u8>, elf: Elf, add: Relocation, sub: Relocation) fails { Invalid } {
+    if sub.kind != add.kind+4 || sub.section != add.section || sub.offset != add.offset {
+        fail Invalid { why: "expected matching SUB relocation at .debug_line+${add.offset}" }
+    }
+    let a = elf.symbols[add.symbol]
+    let b = elf.symbols[sub.symbol]
+    if a.section != b.section || a.section == 0 || a.section >= elf.sections.len() {
+        fail Invalid { why: "line delta requires symbols in one input section" }
+    }
+    let h = elf.sections[a.section]
+    if (h.flags & 4) == 0 || a.value > h.size || b.value > h.size {
+        fail Invalid { why: "line delta outside executable section" }
+    }
+    let width = 1u64 << (add.kind-33)
+    let c = Cursor { pos: add.offset, end: elf.sections[add.section].size }
+    let old = dwarf_uint(data,mut c,width)?
+    let delta = a.value.to_i64()+add.addend-b.value.to_i64()-sub.addend
+    let mask = (1u64 << (8*width))-1
+    let result = bounded(old.to_i64()+delta,0,mask.to_i64())?.to_u64()
+    for i in 0..width {
+        data[add.offset+i] = ((result >> (8*i)) & 255).to_u8()
+    }
+}
+
+fn relocate_programs(mut data: Vec<u8>, mut map: SourceMap, elf: Elf) fails { Invalid } {
+    let i: u64 = 0
+    while i < elf.relocations.len() {
+        let r = elf.relocations[i]
+        i += 1
+        if elf.sections[r.section].name != ".debug_line" { continue }
+        if r.kind >= 33 && r.kind <= 35 {
+            if i == elf.relocations.len() { fail Invalid { why: "missing SUB relocation after line delta" } }
+            line_pair(mut data,elf,r,elf.relocations[i])?
+            i += 1
+        } else { relocate_line(mut data,mut map,elf,r)? }
+    }
+}

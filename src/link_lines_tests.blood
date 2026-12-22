@@ -34,3 +34,20 @@ test "Unsupported line relocation fails only when debug data requested" {
     } catch { Invalid { why } => why }
     assert msg.contains("bad.o: unsupported .debug_line relocation 37")
 }
+test "Paired DWARF add and subtract relocations update one unaligned field" {
+    let obj = debug_object("step","first: nop\nlast: ret")?
+    let elf = read_elf(obj.bytes)?
+    let field = elf.relocations[0].section
+    let add = Relocation { section: field, offset: 1, kind: 34, symbol: find_symbol(elf.symbols,"last"), addend: 2 }
+    let sub = Relocation { section: field, offset: 1, kind: 38, symbol: find_symbol(elf.symbols,"first"), addend: 1 }
+    let data: Vec<u8> = [0xaa,0xfe,0,0xbb]
+    line_pair(mut data,elf,add,sub)?
+    assert read32(data,0)? == 0xbb0103aa
+    sub.offset += 1
+    let mismatch = try { line_pair(mut data,elf,add,sub)?; false } catch { Invalid { why } => why.contains("matching SUB") }
+    assert mismatch
+    sub.offset = 1
+    add.addend = 65536
+    let overflow = try { line_pair(mut data,elf,add,sub)?; false } catch { Invalid { why } => why != "" }
+    assert overflow && read32(data,0)? == 0xbb0103aa
+}
