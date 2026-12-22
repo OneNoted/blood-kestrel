@@ -28,3 +28,14 @@ test "ALIGN pads cannot swallow instructions or intersect another relocation" {
     let overlap = try { check_relocation_pad(pads,6,4)?; false } catch { Invalid { why } => why.contains("overlaps") }
     assert overlap
 }
+test "Non-RVC objects may contain halfword alignment placeholders that disappear at link time" {
+    let source = ".balign 8\nnop\n.half 1\n.word 19\n.word 0x00100073"
+    let obj = input_object("clang.o",source)?
+    let unit = read_unit(obj)?
+    assert unit.elf.flags == 0
+    unit.elf.relocations.push(Relocation { section: 1, offset: 4, kind: 43, symbol: 0, addend: 6 })
+    prepare_padding(mut unit,obj.bytes)?
+    let image: Vec<u8> = []
+    append_padded(mut image,obj.bytes,unit.elf.sections[1],unit.padding[1])
+    assert image.len() == 12 && read32(image,4)? == 19 && read32(image,8)? == 0x00100073
+}

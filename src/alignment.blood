@@ -32,7 +32,7 @@ fn arrange_padding(mut pads: Padding, bytes: Vec<u8>, h: Header, compact: bool) 
         let align: u64 = 1
         while align <= p.size { align *= 2 }
         let step = align-p.size
-        if align > h.align || (step != 4 && !(step == 2 && compact)) {
+        if align > h.align || (step != 4 && step != 2) {
             fail Invalid { why: "invalid ALIGN size ${p.size} for ${h.name}" }
         }
         let start = p.start-removed
@@ -40,7 +40,7 @@ fn arrange_padding(mut pads: Padding, bytes: Vec<u8>, h: Header, compact: bool) 
         if keep > p.size || keep%2 != 0 || (!compact && keep%4 != 0) {
             fail Invalid { why: "insufficient ALIGN padding at ${h.name}+${p.start}" }
         }
-        check_nops(bytes,h.offset+p.start,p.size,compact)?
+        check_nops(bytes,h.offset+p.start,p.size,compact || step == 2)?
         last = p.start+p.size
         removed += p.size-keep
         pads.sites[i].keep = keep
