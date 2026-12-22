@@ -49,13 +49,14 @@ fn line_op(mut state: Location, header: LineHeader, bytes: Vec<u8>, mut c: Curso
     false
 }
 
-fn extended_line(map: SourceMap,mut state: Location, mut header: LineHeader, bytes: Vec<u8>, mut c: Cursor) -> bool fails { Invalid } {
+fn extended_line(mut map: SourceMap, mut state: Location, mut header: LineHeader, bytes: Vec<u8>, mut c: Cursor) -> bool fails { Invalid } {
     let len = uleb(bytes,mut c)?
     let start = take(mut c,len)?
     let args = Cursor { pos: start, end: start+len }
     let op = dwarf_uint(bytes,mut args,1)?
     if op == 2 {
         state.section = map.origins.lookup(args.pos) ?? 0u64
+        if state.section != 0 { let _ = map.origins.remove(args.pos) }
         state.address = dwarf_uint(bytes,mut args,4)?
     }
     else if op == 3 {
@@ -76,7 +77,7 @@ fn interpret_lines(mut map: SourceMap, bytes: Vec<u8>, mut unit: Cursor, tables:
     while unit.pos < unit.end {
         let op = dwarf_uint(bytes,mut unit,1)?
         if op == 0 {
-            if !extended_line(map,mut state,mut header,bytes,mut unit)? { continue }
+            if !extended_line(mut map,mut state,mut header,bytes,mut unit)? { continue }
         } else if !line_op(mut state,header,bytes,mut unit,op)? { continue }
         if pending {
             if previous.section != state.section { fail Invalid { why: "line sequence crosses section boundary" } }

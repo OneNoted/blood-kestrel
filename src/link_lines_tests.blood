@@ -51,3 +51,27 @@ test "Paired DWARF add and subtract relocations update one unaligned field" {
     let overflow = try { line_pair(mut data,elf,add,sub)?; false } catch { Invalid { why } => why != "" }
     assert overflow && read32(data,0)? == 0xbb0103aa
 }
+test "Overlapping line patches and addresses outside set-address operands are rejected" {
+    let patches = [LinePatch { at: 5, size: 2 },LinePatch { at: 2, size: 4 }]
+    let overlap = try { check_line_patches(mut patches)?; false } catch { Invalid { why } => why.contains("overlapping") }
+    assert overlap
+    let obj = debug_object("wrong",".globl start\nstart: ebreak")?
+    let elf = read_elf(obj.bytes)?
+    for h in elf.sections {
+        if h.name == ".rela.debug_line" { patch32(mut obj.bytes,h.offset,36)? }
+    }
+    let failed = try {
+        let _ = link_selected([obj],0,"start",LinkOptions { debug_lines: true })?
+        false
+    } catch { Invalid { why } => why.contains("address relocation outside") }
+    assert failed
+}
+
+test "Line output limits include the implicit DWARF 4 file entry per unit" {
+    let limit = LinkedLines { files: 65534 }
+    let map = SourceMap { paths: ["boot.s"] }
+    account_lines(mut limit,map)?
+    assert limit.files == 65536
+    let failed = try { account_lines(mut limit,map)?; false } catch { Invalid { why } => why.contains("files") }
+    assert failed
+}

@@ -58,7 +58,20 @@ fn translate_ranges(unit: Unit, raw: SourceMap) -> SourceMap fails { Invalid } {
     result
 }
 
-fn unit_lines(mut out: Vec<u8>, unit: Unit, bytes: Vec<u8>) fails { Invalid } {
+struct LinkedLines {
+    data: Vec<u8> = []
+    rows: u64 = 0
+    files: u64 = 0
+}
+
+fn account_lines(mut output: LinkedLines, map: SourceMap) fails { Invalid } {
+    output.rows += map.ranges.len()
+    output.files += 1+map.paths.len()
+    if output.rows > 262144 { fail Invalid { why: "too many linked line records" } }
+    if output.files > 65536 { fail Invalid { why: "too many linked source files" } }
+}
+
+fn unit_lines(mut out: LinkedLines, unit: Unit, bytes: Vec<u8>) fails { Invalid } {
     let data: Vec<u8> = []
     let c = line_input(unit.elf,bytes,mut data,".debug_line")?
     if c.end == 0 { return }
@@ -69,15 +82,18 @@ fn unit_lines(mut out: Vec<u8>, unit: Unit, bytes: Vec<u8>) fails { Invalid } {
     let map = SourceMap {}
     relocate_programs(mut data,mut map,unit.elf)?
     read_programs(mut map,data,mut c,strings)?
+    if map.origins.len() != 0 { fail Invalid { why: "address relocation outside DW_LNE_set_address" } }
     let lines = translate_ranges(unit,map)?
-    let _ = write_lines(mut out,lines)?
+    if lines.ranges.len() == 0 { return }
+    account_lines(mut out,lines)?
+    let _ = write_lines(mut out.data,lines)?
 }
 
 fn append_linked_lines(mut parts: Vec<Part>, plan: Plan, inputs: Vec<Input>) fails { Invalid } {
-    let part = Part { name: ".debug_line" }
+    let output = LinkedLines {}
     for unit in plan.units {
-        try { unit_lines(mut part.data,unit,inputs[unit.source].bytes)? }
+        try { unit_lines(mut output,unit,inputs[unit.source].bytes)? }
         catch { Invalid { why } => fail Invalid { why: "${unit.path}: $why" } }
     }
-    if part.data.len() > 0 { parts.push(move part) }
+    if output.data.len() > 0 { parts.push(Part { name: ".debug_line", data: move output.data }) }
 }

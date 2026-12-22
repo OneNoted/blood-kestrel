@@ -26,14 +26,34 @@ fn line_pair(mut data: Vec<u8>, elf: Elf, add: Relocation, sub: Relocation) fail
 
 fn relocate_programs(mut data: Vec<u8>, mut map: SourceMap, elf: Elf) fails { Invalid } {
     let i: u64 = 0
+    let patches: Vec<LinePatch> = []
     while i < elf.relocations.len() {
         let r = elf.relocations[i]
         i += 1
         if elf.sections[r.section].name != ".debug_line" { continue }
         if r.kind >= 33 && r.kind <= 35 {
             if i == elf.relocations.len() { fail Invalid { why: "missing SUB relocation after line delta" } }
+            patches.push(LinePatch { at: r.offset, size: 1u64 << (r.kind-33) })
             line_pair(mut data,elf,r,elf.relocations[i])?
             i += 1
-        } else { relocate_line(mut data,mut map,elf,r)? }
+        } else {
+            if r.kind == 1 { patches.push(LinePatch { at: r.offset, size: 4 }) }
+            relocate_line(mut data,mut map,elf,r)?
+        }
+    }
+    check_line_patches(mut patches)?
+}
+@derive(Copy)
+struct LinePatch {
+    at: u64
+    size: u64
+}
+
+fn check_line_patches(mut patches: Vec<LinePatch>) fails { Invalid } {
+    patches.sort_by_key(|p: LinePatch| -> u64 { p.at })
+    let end: u64 = 0
+    for p in patches {
+        if p.at < end { fail Invalid { why: "overlapping .debug_line relocation at ${p.at}" } }
+        end = p.at+p.size
     }
 }
