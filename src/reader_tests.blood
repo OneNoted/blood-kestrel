@@ -1,0 +1,22 @@
+namespace kestrel
+
+test "ELF inspection follows the section string index" {
+    let bytes = object("ret\n.data\n.word 0xabcdef\n.bss\n.zero 512")?
+    let text = inspect(bytes)?
+    assert text.contains(".text address 0x00000000 size 4")
+    assert text.contains(".bss address 0x00000000 size 512")
+}
+
+test "malformed section names, offsets and header values fail" {
+    let bytes = object("ecall")?
+    let table = read32(bytes,32)?
+    for offset in [0u64,4u64,18u64,32u64,table+40,table+56,table+72] {
+        let bad = bytes.clone()
+        patch32(mut bad,offset,0xffffffff)?
+        let rejected = try {
+            let _ = inspect(bad)?
+            false
+        } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+}
