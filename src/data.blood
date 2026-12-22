@@ -35,7 +35,7 @@ fn emit_value(mut section: Section, item: str, width: u64, n: u64) fails { Inval
 
 fn align_section(mut section: Section, line: Line, compact: bool) fails { Invalid } {
     if line.args.len() != 2 { arity(line,1)? }
-    let amount = unsigned(line.args[0])?
+    let amount = absolute_size(line.args[0])?
     if line.name != ".balign" {
         if amount > 16 { fail Invalid { why: "alignment exponent exceeds 16" } }
         amount = 1u64 << amount
@@ -74,7 +74,7 @@ fn data_directive(mut section: Section, line: Line, n: u64, compact: bool) fails
     }
     if op == ".zero" || op == ".space" {
         if line.args.len() != 2 { arity(line,1)? }
-        let count = unsigned(line.args[0])?
+        let count = absolute_size(line.args[0])?
         reserve(section,count)?
         let fill: u8 = 0
         if line.args.len() == 2 { fill = bounded(integer(line.args[1])?,0,255)?.to_u8() }

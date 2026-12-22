@@ -3,11 +3,12 @@ namespace kestrel
 struct Address { base: u64, offset: i64 }
 
 fn memory_address(address: str) -> Address fails { Invalid } {
-    let pair = address.split_once("(") ?? fail Invalid { why: "expected offset(base)" }
-    let tail = pair.after
-    if !tail.ends_with(")") { fail Invalid { why: "missing ')' after base register" } }
-    let rs1 = reg(tail[0..tail.len()-1].trim())?
-    let offset = if pair.before == "" { 0i64 } else { integer(pair.before.trim())? }
+    let pos = address.len()
+    while pos > 0 && address.byte(pos-1) != '(' { pos -= 1 }
+    if pos == 0 || !address.ends_with(")") { fail Invalid { why: "expected offset(base)" } }
+    let rs1 = reg(address[pos..address.len()-1].trim())?
+    let prefix = address[0..pos-1].trim()
+    let offset = if prefix == "" { 0i64 } else { integer(prefix)? }
     Address { base: rs1, offset: offset }
 }
 

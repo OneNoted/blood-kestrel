@@ -1,9 +1,10 @@
 namespace kestrel
 
 fn integer(s: str) -> i64 fails { Invalid } {
-    if s.starts_with("-") { return -unsigned(s[1..s.len()])?.to_i64() }
-    if s.starts_with("+") { return unsigned(s[1..s.len()])?.to_i64() }
-    unsigned(s)?.to_i64()
+    let c = Calc { text: s.clone() }
+    let n = calculation(mut c,1,0)?
+    if c.pos != c.text.len() { fail Invalid { why: "unexpected text at expression byte ${c.pos}" } }
+    n
 }
 
 fn bounded(n: i64, low: i64, high: i64) -> i64 fails { Invalid } {

@@ -1,0 +1,102 @@
+namespace kestrel
+
+struct Calc {
+    text: str
+    pos: u64 = 0
+}
+
+fn skip_space(mut c: Calc) {
+    while c.pos < c.text.len() && (c.text.byte(c.pos) == 32 || c.text.byte(c.pos) == 9) { c.pos += 1 }
+}
+
+fn numeric_byte(ch: u8) -> bool {
+    (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'F') || (ch >= 'a' && ch <= 'f') || ch == 'x' || ch == 'X'
+}
+
+fn precedence(op: str) -> u64 {
+    if op == "*" || op == "/" || op == "%" || op == "<<" || op == ">>" { return 3 }
+    if op == "&" || op == "|" || op == "^" { return 2 }
+    if op == "+" || op == "-" { return 1 }
+    0
+}
+
+fn operator_at(c: Calc) -> str fails { Invalid } {
+    if c.pos == c.text.len() { return "" }
+    let ch = c.text.byte(c.pos)
+    if ch > 127 { fail Invalid { why: "expected ASCII operator" } }
+    if ch == '<' || ch == '>' {
+        if c.pos+1 == c.text.len() || c.text.byte(c.pos+1) != ch {
+            fail Invalid { why: "expected << or >>" }
+        }
+        return c.text[c.pos..c.pos+2]
+    }
+    c.text[c.pos..c.pos+1]
+}
+
+fn literal(mut c: Calc, depth: u64) -> i64 fails { Invalid } {
+    if depth > 32 { fail Invalid { why: "expression nesting exceeds 32" } }
+    skip_space(mut c)
+    if c.pos == c.text.len() { fail Invalid { why: "expected an integer" } }
+    let ch = c.text.byte(c.pos)
+    if ch == '(' {
+        c.pos += 1
+        let n = calculation(mut c,1,depth+1)?
+        if c.pos == c.text.len() || c.text.byte(c.pos) != ')' { fail Invalid { why: "missing ')' in expression" } }
+        c.pos += 1
+        return n
+    }
+    if ch == '+' || ch == '-' || ch == '~' {
+        c.pos += 1
+        let n = literal(mut c,depth+1)?
+        if ch == '+' { return n }
+        if ch == '-' { return bounded(-n,-2147483648,4294967295)? }
+        return sign(bits(n,32) ^ 0xffffffff,32)
+    }
+    let start = c.pos
+    while c.pos < c.text.len() && numeric_byte(c.text.byte(c.pos)) { c.pos += 1 }
+    if c.pos == start { fail Invalid { why: "expected a number at expression byte $start" } }
+    unsigned(c.text[start..c.pos])?.to_i64()
+}
+
+fn calculate_pair(a: i64, op: str, b: i64) -> i64 fails { Invalid } {
+    if op == "+" { return a+b }
+    if op == "-" { return a-b }
+    if op == "*" {
+        if b != 0 && a.abs() > 4294967295/b.abs() { fail Invalid { why: "product exceeds 32 bits" } }
+        return a*b
+    }
+    if op == "/" || op == "%" {
+        if b == 0 { fail Invalid { why: "division by zero" } }
+        if op == "/" { return a/b }
+        return a%b
+    }
+    if op == "<<" || op == ">>" {
+        let shift = bounded(b,0,31)?.to_u64()
+        if op == "<<" { return a*(1i64 << shift) }
+        return (bits(a,32) >> shift).to_i64()
+    }
+    let x = bits(a,32)
+    let y = bits(b,32)
+    if op == "&" { return (x & y).to_i64() }
+    if op == "|" { return (x | y).to_i64() }
+    if op == "^" { return (x ^ y).to_i64() }
+    fail Invalid { why: "unsupported operator '$op'" }
+}
+
+fn calculation(mut c: Calc, minimum: u64, depth: u64) -> i64 fails { Invalid } {
+    let n = literal(mut c,depth)?
+    loop {
+        skip_space(mut c)
+        let op = operator_at(c)?
+        let level = precedence(op)
+        if level < minimum { break }
+        c.pos += op.len()
+        let rhs = calculation(mut c,level+1,depth+1)?
+        n = bounded(calculate_pair(n,op,rhs)?,-2147483648,4294967295)?
+    }
+    n
+}
+
+fn absolute_size(text: str) -> u64 fails { Invalid } {
+    bounded(integer(text)?,0,4294967295)?.to_u64()
+}
