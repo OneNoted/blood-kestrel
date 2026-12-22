@@ -1,0 +1,55 @@
+namespace kestrel
+
+fn csr_id(name: str) -> u64 fails { Invalid } {
+    let names = ["mstatus","misa","mie","mtvec","mscratch","mepc","mcause","mtval","mip",
+                 "mcycle","minstret","mcycleh","minstreth","cycle","time","instret","cycleh","timeh","instreth",
+                 "mvendorid","marchid","mimpid","mhartid"]
+    let ids: Vec<u64> = [0x300,0x301,0x304,0x305,0x340,0x341,0x342,0x343,0x344,
+                        0xb00,0xb02,0xb80,0xb82,0xc00,0xc01,0xc02,0xc80,0xc81,0xc82,
+                        0xf11,0xf12,0xf13,0xf14]
+    for i in 0..names.len() {
+        if names[i] == name { return ids[i] }
+    }
+    if name != "" && symbol_start(name.byte(0)) { fail Invalid { why: "unknown CSR '$name'" } }
+    bounded(integer(name)?,0,4095)?.to_u64()
+}
+
+fn csr_alias(line: Line) -> Line fails { Invalid } {
+    if line.name == "csrr" {
+        arity(line,2)?
+        return Line { name: "csrrs", args: [line.args[0].clone(),line.args[1].clone(),"zero"] }
+    }
+    let short = ["csrw","csrs","csrc","csrwi","csrsi","csrci"]
+    let full = ["csrrw","csrrs","csrrc","csrrwi","csrrsi","csrrci"]
+    for i in 0..short.len() {
+        if line.name != short[i] { continue }
+        arity(line,2)?
+        return Line { name: full[i].clone(), args: ["zero",line.args[0].clone(),line.args[1].clone()] }
+    }
+    for counter in ["cycle","cycleh","time","timeh","instret","instreth"] {
+        if line.name == "rd$counter" {
+            arity(line,1)?
+            return Line { name: "csrrs", args: [line.args[0].clone(),counter.clone(),"zero"] }
+        }
+    }
+    line.clone()
+}
+
+fn csr_word(op: Encoding, line: Line) -> u64 fails { Invalid } {
+    arity(line,3)?
+    let rd = reg(line.args[0])?
+    let address = csr_id(line.args[1])?
+    let source = if op.form == "csr" { reg(line.args[2])? } else { bounded(integer(line.args[2])?,0,31)?.to_u64() }
+    op.base | (address << 20) | (source << 15) | (rd << 7)
+}
+
+fn add_csr_encodings(mut table: Vec<Encoding>) {
+    let names = ["","csrrw","csrrs","csrrc","","csrrwi","csrrsi","csrrci"]
+    for i in 1..8 {
+        if i == 4 { continue }
+        let form = if i < 4 { "csr" } else { "csri" }
+        table.push(Encoding { name: names[i].clone(), base: 0x73 | (i << 12), form: form })
+    }
+    table.push(Encoding { name: "mret", base: 0x30200073, form: "fixed" })
+    table.push(Encoding { name: "wfi", base: 0x10500073, form: "fixed" })
+}

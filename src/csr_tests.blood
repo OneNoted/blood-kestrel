@@ -1,0 +1,23 @@
+namespace kestrel
+
+test "CSR aliases and immediate forms encode canonical fields" {
+    assert encode("csrr a0,mhartid")? == 0xf1402573
+    assert encode("csrsi mstatus,8")? == 0x30046073
+    assert encode("rdtime t0")? == encode("csrrs t0,0xc01,zero")?
+    for op in ["csrrw a0,mscratch,a1","csrwi 0x340,31","csrc mie,t1","csrci mstatus,8","mret","wfi"] {
+        let word = encode(op)?
+        assert encode(disassemble(word)?)? == word
+    }
+    let module = parse_module("csrr t1,mcycle")?
+    assert architecture(module.isa) == "rv32i2p1_zicsr2p0"
+}
+
+test "CSR addresses and immediates have independent field bounds" {
+    for s in ["csrwi mstatus,32","csrr a0,0x1000","csrr t1,unknown","csrrci a0,mtvec,-1"] {
+        let bad = try {
+            let _ = encode(s)?
+            false
+        } catch { Invalid { why } => why != "" }
+        assert bad
+    }
+}

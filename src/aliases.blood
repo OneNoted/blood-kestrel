@@ -2,6 +2,7 @@ namespace kestrel
 
 fn alias(line: Line) -> Line fails { Invalid } {
     let name = line.name
+    if name.starts_with("csr") || name.starts_with("rd") { return csr_alias(line)? }
     let a = line.args
     if name == "nop" || name == "ret" {
         arity(line,0)?
