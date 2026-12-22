@@ -89,3 +89,25 @@ test "S3 export uses a count record and requires a real entry" {
     } catch { Invalid { why } => why.contains("start address") }
     assert bad
 }
+test "strict sparse image comparison identifies first different address and entry" {
+    let a = Firmware { has_entry: true, entry: 0 }
+    append_payload(mut a,0,[1,2,3])?
+    append_payload(mut a,4294967295,[0xff])?
+    let b = read_image(export_motorola(a)?)?
+    compare_image(a,b)?
+    for i in 0..3 {
+        let changed = b.clone()
+        if i == 0 { changed.data[2] = 4 }
+        if i == 1 { changed.ranges[0].size = 2 }
+        if i == 2 { changed.has_entry = false }
+        let msg = try { compare_image(a,changed)?; "" } catch { Invalid { why } => why }
+        if i < 2 { assert msg.contains("0x00000002") }
+        else { assert msg.contains("entry mismatch") }
+    }
+}
+
+test "text image detection tolerates leading CRLF and spaces" {
+    let bytes: Vec<u8> = []
+    bytes.push_bytes("\r\n  S104001041AA\nS9030010EC\n")
+    assert read_image(bytes)?.entry == 16
+}

@@ -68,9 +68,11 @@ fn elf_payloads(bytes: Vec<u8>, entry: u64) -> Firmware fails { Invalid } {
 }
 
 pub fn read_image(bytes: Vec<u8>) -> Firmware fails { Invalid } {
-    if bytes.len() > 0 && (bytes[0] == 58 || bytes[0] == 83) {
+    let at: u64 = 0
+    while at < bytes.len() && (bytes[at] == 32 || bytes[at] == 9 || bytes[at] == 10 || bytes[at] == 13) { at += 1 }
+    if at < bytes.len() && (bytes[at] == 58 || bytes[at] == 83) {
         let source = std.text.from_utf8_slice(bytes.view_of()) ?? fail Invalid { why: "expected ASCII records" }
-        if bytes[0] == 83 { return motorola_image(source)? }
+        if bytes[at] == 83 { return motorola_image(source)? }
         return intel_image(source)?
     }
     let mem = load(bytes)?
@@ -88,7 +90,7 @@ pub fn flatten(image: Firmware, base: u64, fill: u8) -> Vec<u8> fails { Invalid 
 }
 
 pub fn image_map(image: Firmware) -> str {
-    let start = if image.has_entry { hex(image.entry) } else { "unspecified" }
+    let start = start_name(image)
     let text = "entry $start bytes ${image.data.len()} ranges ${image.ranges.len()}"
     for r in image.ranges { text.push("\n${hex(r.dest)}..${hex(r.dest+r.size-1)} size ${r.size}") }
     text

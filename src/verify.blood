@@ -1,0 +1,35 @@
+namespace kestrel
+
+fn start_name(image: Firmware) -> str {
+    if image.has_entry { hex(image.entry) } else { "unspecified" }
+}
+
+pub fn compare_image(expected: Firmware, actual: Firmware) fails { Invalid } {
+    for i in 0..expected.ranges.len() {
+        let a = expected.ranges[i]
+        if i >= actual.ranges.len() { fail Invalid { why: "missing programmed byte at ${hex(a.dest)}" } }
+        let b = actual.ranges[i]
+        if a.dest < b.dest { fail Invalid { why: "missing programmed byte at ${hex(a.dest)}" } }
+        if b.dest < a.dest { fail Invalid { why: "unexpected programmed byte at ${hex(b.dest)}" } }
+        let n = if a.size < b.size { a.size } else { b.size }
+        for j in 0..n {
+            let left = expected.data[a.source+j]
+            let right = actual.data[b.source+j]
+            if left != right { fail Invalid { why: "byte at ${hex(a.dest+j)}: expected $left, got $right" } }
+        }
+        if a.size < b.size { fail Invalid { why: "unexpected programmed byte at ${hex(b.dest+n)}" } }
+        if a.size > b.size { fail Invalid { why: "missing programmed byte at ${hex(a.dest+n)}" } }
+    }
+    if expected.ranges.len() < actual.ranges.len() {
+        let pos = actual.ranges[expected.ranges.len()].dest
+        fail Invalid { why: "unexpected programmed byte at ${hex(pos)}" }
+    }
+    if expected.has_entry != actual.has_entry || (expected.has_entry && expected.entry != actual.entry) {
+        fail Invalid { why: "entry mismatch: expected ${start_name(expected)}, got ${start_name(actual)}" }
+    }
+}
+
+fn named_image(bytes: Vec<u8>, path: str) -> Firmware fails { Invalid } {
+    try { read_image(bytes)? }
+    catch { Invalid { why } => fail Invalid { why: "$path: $why" } }
+}
