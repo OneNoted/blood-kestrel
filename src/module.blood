@@ -34,19 +34,16 @@ fn validate_name(s: str) fails { Invalid } {
     }
 }
 
-fn define(mut section: Section, name: str, line: u64) fails { Invalid } {
+fn define(mut m: Module, name: str, line: u64) fails { Invalid } {
     validate_name(name)?
-    for label in section.labels {
-        if label.name == name { fail Invalid { why: "duplicate label '$name', first defined on line ${label.line}" } }
+    for section in m.sections {
+        for label in section.labels {
+            if label.name == name { fail Invalid { why: "duplicate label '$name', first defined on line ${label.line}" } }
+        }
     }
-    section.labels.push(Label { name: name.clone(), line: line, offset: section.data.len() })
-}
-
-fn resolve(section: Section, name: str) -> u64 fails { Invalid } {
-    for label in section.labels {
-        if label.name == name { return label.offset }
-    }
-    fail Invalid { why: "undefined symbol '$name'" }
+    let i = m.active
+    let at = m.sections[i].data.len()
+    m.sections[i].labels.push(Label { name: name.clone(), line: line, offset: at })
 }
 
 fn fixup_kind(name: str) -> u64 {
@@ -71,31 +68,44 @@ fn emit_instruction(mut section: Section, stmt: Line, n: u64) fails { Invalid } 
     emit32(mut section.data,encode_line(line)?)
 }
 
-fn source_line(mut section: Section, text: str, n: u64) fails { Invalid } {
+fn source_line(mut m: Module, text: str, n: u64) fails { Invalid } {
     let tail = strip_comment(text)
     loop {
         let pos = delimiter(tail,58)
         if pos == tail.len() { break }
-        define(mut section,tail[0..pos].trim(),n)?
+        define(mut m,tail[0..pos].trim(),n)?
         tail = tail[pos+1..tail.len()].trim()
     }
     if tail == "" { return }
     let stmt = parse_line(tail)?
-    if stmt.name.starts_with(".") { data_directive(mut section,stmt,n)? }
+    if section_directive(mut m,stmt)? { return }
+    let i = m.active
+    if stmt.name.starts_with(".") {
+        let start = m.sections[i].data.len()
+        let count = m.sections[i].fixups.len()
+        data_directive(mut m.sections[i],stmt,n)?
+        if m.sections[i].name == ".bss" {
+            if m.sections[i].fixups.len() != count { fail Invalid { why: "relocation in .bss" } }
+            for j in start..m.sections[i].data.len() {
+                if m.sections[i].data[j] != 0 { fail Invalid { why: "nonzero initializer in .bss" } }
+            }
+        }
+    }
     else {
-        if section.data.len()%4 != 0 { fail Invalid { why: "unaligned instruction" } }
-        emit_instruction(mut section,stmt,n)?
-        reserve(section,0)?
+        if i != 0 { fail Invalid { why: "instructions require .text" } }
+        if m.sections[i].data.len()%4 != 0 { fail Invalid { why: "unaligned instruction" } }
+        emit_instruction(mut m.sections[i],stmt,n)?
+        reserve(m.sections[i],0)?
     }
 }
 
-fn parse_section(source: str) -> Section fails { Invalid } {
-    let section = Section {}
+fn parse_module(source: str) -> Module fails { Invalid } {
+    let m = new_module()
     let n: u64 = 0
     for text in source.split("\n") {
         n += 1
-        try { source_line(mut section,text,n)? }
+        try { source_line(mut m,text,n)? }
         catch { Invalid { why } => fail Invalid { why: "line $n: $why" } }
     }
-    section
+    m
 }

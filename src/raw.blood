@@ -5,23 +5,38 @@ fn strip_comment(text: str) -> str {
 }
 
 pub fn assemble(source: str) -> Vec<u8> fails { Invalid } {
-    let section = parse_section(source)?
-    for fix in section.fixups {
-        try {
-            let target = resolve(section,fix.target)?
-            let address = target.to_i64()+fix.addend
-            if fix.kind == 1 {
-                let value = bounded(address,-2147483648,4294967295)?
-                patch32(mut section.data,fix.offset,bits(value,32))?
-                continue
-            }
-            let delta = address-fix.offset.to_i64()
-            let patch = if fix.kind == 16 { branch_bits(delta)? } else { jump_bits(delta)? }
-            let word = read32(section.data,fix.offset)?
-            patch32(mut section.data,fix.offset,word | patch)?
-        } catch { Invalid { why } => fail Invalid { why: "line ${fix.line}: $why" } }
+    assemble_at(source,0)?
+}
+
+fn apply_fixup(mut out: Vec<u8>, at: u64, pc: u64, target: u64, fix: Fixup) fails { Invalid } {
+    let address = target.to_i64()+fix.addend
+    if fix.kind == 1 {
+        patch32(mut out,at,bits(bounded(address,-2147483648,4294967295)?,32))?
+        return
     }
-    move section.data
+    let delta = address-pc.to_i64()
+    let patch = if fix.kind == 16 { branch_bits(delta)? } else { jump_bits(delta)? }
+    let word = read32(out,at)?
+    patch32(mut out,at,word | patch)?
+}
+
+pub fn assemble_at(source: str, base: u64) -> Vec<u8> fails { Invalid } {
+    let m = parse_module(source)?
+    let starts = addresses(m,base)?
+    let out: Vec<u8> = []
+    for i in 0..m.sections.len() {
+        while out.len() < starts[i]-base { out.push(0) }
+        let section = m.sections[i]
+        out.push_bytes(section.data)
+        for fix in section.fixups {
+            try {
+                let target = symbol_address(m,starts,fix.target)?
+                let pc = starts[i]+fix.offset
+                apply_fixup(mut out,pc-base,pc,target,fix)?
+            } catch { Invalid { why } => fail Invalid { why: "line ${fix.line}: $why" } }
+        }
+    }
+    out
 }
 
 pub fn listing(bytes: Vec<u8>) -> str fails { Invalid } {

@@ -1,0 +1,20 @@
+namespace kestrel
+
+test "flat images align sections and bind cross-section addresses" {
+    let source = ".data\n.balign 8\nptr: .word msg\n.text\n.globl start\nstart: nop\n.rodata\nmsg: .asciz \"hi\"\n.bss\n.zero 4"
+    let bytes = assemble_at(source,0x1000)?
+    assert bytes.len() == 16 && bytes[4] == 104
+    assert read32(bytes,8)? == 0x1004
+    let map = symbol_map(source,0x1000)?
+    assert map == "0x00001000 .text global start\n0x00001004 .rodata local msg\n0x00001008 .data local ptr\n"
+}
+
+test "section storage and definitions are checked" {
+    for s in [".bss\n.word 1",".bss\n.word addr",".data\nret","foo: nop\n.data\nfoo: .word 0",".section bad"] {
+        let rejected = try {
+            let _ = assemble(s)?
+            false
+        } catch { Invalid { why } => why != "" }
+        assert rejected
+    }
+}
