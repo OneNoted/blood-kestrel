@@ -111,3 +111,27 @@ test "text image detection tolerates leading CRLF and spaces" {
     bytes.push_bytes("\r\n  S104001041AA\nS9030010EC\n")
     assert read_image(bytes)?.entry == 16
 }
+test "cold boot of text records preserves gaps and supports halfword entry" {
+    let image = Firmware { has_entry: true, entry: 0x08000002 }
+    append_payload(mut image,0x08000002,[13,69,2,144])?
+    let b = board(TEST_BOARD)?
+    let cpu = boot_image(read_image(export_intel(image))?,b,"rv32imc")?
+    assert read_data(cpu.mem,b.flash.base,2)? == 0xffff
+    assert run_until(mut cpu,4).cause == 3 && cpu.regs[10] == 3
+    let bad = try { let _ = boot_image(image,b,"rv32im")?; false } catch { Invalid { why } => why.contains("entry") }
+    assert bad
+}
+
+test "text boot requires an entry within a complete programmed instruction" {
+    let image = Firmware {}
+    append_payload(mut image,0x08000000,[19,0])?
+    for entry in [0x08000000u64,0x08000004u64] {
+        image.has_entry = true
+        image.entry = entry
+        let rejected = try {
+            let _ = boot_image(image,board(TEST_BOARD)?,"rv32imc")?
+            false
+        } catch { Invalid { why } => why.contains("entry") }
+        assert rejected
+    }
+}

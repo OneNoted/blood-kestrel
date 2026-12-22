@@ -41,13 +41,39 @@ pub fn reset(bytes: Vec<u8>, b: Board) -> Machine fails { Invalid } {
     validate_board(b)?
     let image = load(bytes)?
     let flash = physical_image(bytes,b)?
+    power_on(b,move flash,image.entry,image.compact)
+}
+
+fn power_on(b: Board, initial: Vec<u8>, entry: u64, compact: bool) -> Machine {
+    let flash = initial.clone()
     let used = flash.len()
     let ram: Vec<u8> = []
     fill_bank(mut flash,b.flash.size,255)
     fill_bank(mut ram,b.ram.size,0xa5)
-    let mem = Memory { entry: image.entry, compact: image.compact }
+    let mem = Memory { entry: entry, compact: compact }
     mem.regions.push(Region { address: b.flash.base, flags: 5, initialized: used, data: move flash })
     mem.regions.push(Region { address: b.ram.base, flags: 6, initialized: 0, data: move ram })
-    let control = Control { compact: image.compact }
-    Machine { mem: move mem, pc: image.entry, control: control }
+    let control = Control { compact: compact }
+    Machine { mem: move mem, pc: entry, control: control }
+}
+
+pub fn boot_image(image: Firmware, b: Board, isa: str) -> Machine fails { Invalid } {
+    validate_board(b)?
+    if isa != "rv32im" && isa != "rv32imc" { fail Invalid { why: "expected rv32im or rv32imc" } }
+    let compact = isa == "rv32imc"
+    let width: u64 = if compact { 2 } else { 4 }
+    if !image.has_entry || image.entry%width != 0 { fail Invalid { why: "missing or misaligned entry" } }
+    let found = false
+    for r in image.ranges {
+        if !within(b.flash,r.dest,r.size) { fail Invalid { why: "image range outside flash at ${hex(r.dest)}" } }
+        if image.entry >= r.dest && image.entry+width <= r.dest+r.size {
+            let at = r.source+(image.entry-r.dest)
+            let first = read16(image.data,at)?
+            if (first & 3) == 3 && image.entry+4 > r.dest+r.size { fail Invalid { why: "truncated entry instruction" } }
+            found = true
+        }
+    }
+    if !found { fail Invalid { why: "entry outside programmed bytes" } }
+    let flash = flatten(image,b.flash.base,255)?
+    power_on(b,move flash,image.entry,compact)
 }
