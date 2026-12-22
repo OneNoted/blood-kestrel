@@ -42,3 +42,7 @@ mise run layout
 ```
 
 The layout check also uses ld.lld and llvm-nm. Disassemble only instruction streams. A flat file with embedded data has no section markers.
+
+## ELF objects
+
+`mise run run -- obj examples/hello/start.s start.o` emits a RISC-V ELF32 object. Follow the [mixed-language example](docs/releases/v0.3.0.md) to link a freestanding C program with LLD. Run `mise run objects` to compare the resulting load bytes against Clang assembly.

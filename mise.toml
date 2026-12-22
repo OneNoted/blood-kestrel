@@ -22,3 +22,6 @@ run = "python tools/oracle.py"
 
 [tasks.layout]
 run = "python tools/layout.py"
+
+[tasks.objects]
+run = "python tools/objects.py"
