@@ -1,0 +1,26 @@
+namespace kestrel
+
+fn section_part(section: Section) -> Part {
+    let p = Part { name: section.name.clone(), align: section.align, flags: 2 }
+    if section.name == ".text" { p.flags = 6 }
+    if section.name == ".data" || section.name == ".bss" { p.flags = 3 }
+    if section.name == ".bss" {
+        p.kind = 8
+        p.reserve = section.data.len()
+    } else { p.data = section.data.clone() }
+    p
+}
+
+pub fn object(source: str) -> Vec<u8> fails { Invalid } {
+    let m = parse_module(source)?
+    let parts: Vec<Part> = []
+    for s in m.sections {
+        if s.fixups.len() != 0 || s.labels.len() != 0 || m.globals.len() != 0 {
+            fail Invalid { why: "symbol-bearing object not yet supported" }
+        }
+        parts.push(section_part(s))
+    }
+    let elf = elf_header(1,0,0,parts.len())
+    finish_elf(mut elf,parts)?
+    elf
+}

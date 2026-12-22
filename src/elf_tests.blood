@@ -1,0 +1,17 @@
+namespace kestrel
+
+test "ELF32 header and loadable sections have standard offsets" {
+    let bytes = object("ret\n.data\n.balign 16\n.word 0x12345678\n.bss\n.zero 4096")?
+    assert read32(bytes,0)? == 0x464c457f
+    assert read16(bytes,16)? == 1 && read16(bytes,18)? == 243
+    let table = read32(bytes,32)?
+    assert bytes.len() == table+40*read16(bytes,48)?
+    assert read32(bytes,table+48)? == 6
+    let code = read32(bytes,table+56)?
+    assert read32(bytes,code)? == 0x8067
+    let data = read32(bytes,table+136)?
+    assert data%16 == 0 && read32(bytes,data)? == 0x12345678
+    assert read32(bytes,table+164)? == 8
+    assert read32(bytes,table+180)? == 4096
+    assert bytes.len() < 1024
+}

@@ -15,3 +15,24 @@ fn patch32(mut bytes: Vec<u8>, at: u64, word: u64) fails { Invalid } {
     if at > bytes.len() || bytes.len()-at < 4 { fail Invalid { why: "write outside section at byte $at" } }
     for k in 0..4 { bytes[at+k] = ((word >> (8*k)) & 255).to_u8() }
 }
+
+fn emit16(mut bytes: Vec<u8>, value: u64) {
+    bytes.push((value & 255).to_u8())
+    bytes.push(((value >> 8) & 255).to_u8())
+}
+
+fn read16(bytes: Vec<u8>, at: u64) -> u64 fails { Invalid } {
+    if at > bytes.len() || bytes.len()-at < 2 { fail Invalid { why: "truncated halfword at byte $at" } }
+    bytes[at].to_u64() | (bytes[at+1].to_u64() << 8)
+}
+
+fn pad(mut bytes: Vec<u8>, alignment: u64) {
+    while bytes.len()%alignment != 0 { bytes.push(0) }
+}
+
+fn intern(mut table: Vec<u8>, name: str) -> u64 {
+    let at = table.len()
+    table.push_bytes(name)
+    table.push(0)
+    at
+}
