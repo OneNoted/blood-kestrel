@@ -86,3 +86,7 @@ See the [dispatch table example](examples/dispatch.s) and [assembler expression 
 ## Static libraries
 
 The [library guide](docs/releases/v0.13.0.md) covers GNU and BSD archive reading, deterministic archive creation and symbol-driven extraction. Run `mise run archives` with LLVM installed or `mise run run -- link-trace --help` for usage.
+
+## Section collection
+
+Use `--gc-sections` before linker input paths to discard unreachable functions and data. See the [placement and retention guide](docs/releases/v0.14.0.md) before enabling it for interrupt tables. Run `mise run collect` for LLD comparisons.
