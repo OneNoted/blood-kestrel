@@ -46,3 +46,7 @@ The layout check also uses ld.lld and llvm-nm. Disassemble only instruction stre
 ## ELF objects
 
 `mise run run -- obj examples/hello/start.s start.o` emits a RISC-V ELF32 object. Follow the [mixed-language example](docs/releases/v0.3.0.md) to link a freestanding C program with LLD. Run `mise run objects` to compare the resulting load bytes against Clang assembly.
+
+## Linking
+
+The [static linker guide](docs/releases/v0.4.0.md) builds the same example with Kestrel and shows how to inspect ELF symbols, preview placement and choose between executable ELF and flat output. Run `mise run linker` for direct comparisons with LLD.

@@ -25,3 +25,6 @@ run = "python tools/layout.py"
 
 [tasks.objects]
 run = "python tools/objects.py"
+
+[tasks.linker]
+run = "python tools/linker.py"
