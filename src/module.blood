@@ -137,18 +137,15 @@ fn source_line(mut m: Module, text: str, n: u64) fails { Invalid } {
 }
 
 fn parse_module(source: str) -> Module fails { Invalid } {
-    let m = new_module()
-    let n: u64 = 0
-    for text in source.split("\n") {
-        n += 1
-        try { source_line(mut m,text,n)? }
-        catch { Invalid { why } => fail Invalid { why: "line $n: $why" } }
-    }
+    let state = process_source(source,false)?
+    move state.module
+}
+
+fn finish_module(mut m: Module) fails { Invalid } {
     if m.stack.len() > 0 {
         let open = m.stack[m.stack.len()-1]
         fail Invalid { why: "line ${open.line}: missing .popsection" }
     }
     check_numbered(m)?
     resolve_distances(mut m)?
-    m
 }

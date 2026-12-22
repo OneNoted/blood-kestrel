@@ -16,6 +16,7 @@ fn commands() -> Vec<Command> {
     [
         cli("Assembly","encode","'INSTRUCTION'",1,1),
         cli("Assembly","decode","WORD",1,1),
+        cli("Assembly","expand","INPUT.s",1,1),
         cli("Assembly","asm","INPUT.s OUTPUT.bin [BASE]",2,3),
         cli("Assembly","dis","INPUT.bin",1,1),
         cli("Assembly","map","INPUT.s [BASE]",1,2),

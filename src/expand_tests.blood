@@ -1,0 +1,21 @@
+namespace kestrel
+
+test "nested repeat blocks evaluate inner counts against current mutable constants" {
+    let source = ".set N,1\n.rept 3\n.rept N\n.byte N\n.endr\n.set N,N+1\n.endr"
+    let bytes = assemble(source)?
+    assert bytes.len() == 6 && bytes[0] == 1 && bytes[2] == 2 && bytes[5] == 3
+    let flat = expand(source)?
+    assert !flat.contains(".rept") && !flat.contains(".endr")
+    let again = assemble(flat)?
+    for i in 0..bytes.len() { assert again[i] == bytes[i] }
+}
+
+test "repeat omission skips inactive code and errors retain nested source lines" {
+    assert assemble(".rept 0\n.error \"ignored\"\n.endr\nret")?.len() == 4
+    let msg = try { let _ = expand(".rept 2\n\n.error \"stop\"\n.endr")?; "" } catch { Invalid { why } => why }
+    assert msg.contains("line 1: line 3:") && msg.contains("stop")
+    for s in [".endr",".rept -1\n.endr",".rept 2\nnop",".rept 65537\n.endr"] {
+        let bad = try { let _ = assemble(s)?; false } catch { Invalid { why } => why.contains("line 1") }
+        assert bad
+    }
+}

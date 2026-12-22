@@ -1,6 +1,11 @@
 namespace kestrel
 
 fn assembly_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+    if args[0] == "expand" {
+        let source = expand(std.sys.Fs.read_text(args[1])?)?
+        if source != "" { std.sys.Stdio.println(source.trim()) }
+        return
+    }
     if args[0] == "segments" {
         std.sys.Stdio.println(segments(std.sys.Fs.read(args[1])?)?)
         return
