@@ -1,0 +1,25 @@
+namespace kestrel
+
+test "debugger reads exact ELF labels and steps across instruction widths without running code" {
+    let d = debugger(firmware("c.nop\nmiddle: addi a1,a2,44\nc.ebreak\n.data\n.balign 4\nitem: .word 0xcafe")?)?
+    let text = debug_script(mut d,"where\nregs pc,ra,csr.misa\ndis .,3\nbytes item+1\nwords item")?
+    assert text.contains("0x80000002 <middle>  addi x11, x12, 44")
+    assert text.contains("0x80000006  c.ebreak")
+    assert text.contains("csr.misa=0x40001104")
+    assert text.contains("0x80000009  0x000000ca")
+    assert text.contains("<item>  0x0000cafe")
+    assert d.cpu.retired == 0
+}
+
+test "debug address errors identify the script line and cannot drain UART" {
+    let d = debugger(firmware("ebreak")?)?
+    receive(mut d.cpu,[65])?
+    for cmd in ["bytes 0x10000000","words %sp-4","dis typo","words .+1","dis .,257","regs wrong"] {
+        let msg = try {
+            let _ = debug_script(mut d,"# inspect\n$cmd")?
+            ""
+        } catch { Invalid { why } => why }
+        assert msg.starts_with("debug line 2:")
+    }
+    assert d.cpu.uart.position == 0
+}
