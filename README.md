@@ -12,3 +12,23 @@ mise install
 mise run test
 mise run run -- --help
 ```
+
+## From source to words
+
+```sh
+mise run run -- encode 'addi a0, zero, -1'
+mise run run -- decode 0xfff00513
+mise run run -- asm examples/dot.s dot.bin
+mise run run -- dis dot.bin
+mise run oracle
+```
+
+[Dot](examples/dot.s) multiplies two little-endian arrays of 32-bit words. Registers a0 and a1 hold the two addresses. The count arrives in a2. The result wraps modulo 2³² and returns in a0. This first version uses explicit byte offsets relative to the branch instruction. For example, the final branch goes back seven instructions, so its displacement is -28.
+
+## Flat assembler
+
+Write one lowercase RV32I or M instruction per line. Separate operands with commas. A # starts a comment. Register names use x0 through x31 or the integer ABI names including fp. Numbers accept decimal, 0x and 0b. Signed immediates must be in range. LUI and AUIPC take the unsigned upper 20 bits. Write loads, stores and JALR with offset(base). Give JAL an explicit destination. Both jumps and conditional branches take signed even byte displacements. The encoder permits two-byte alignment for systems that implement compressed instructions. On a base RV32I target, a taken transfer must land on a four-byte boundary.
+
+Disassembly prints numeric register names and decimal operands. Invalid input stops at the offending source line or byte offset. The flat format has no header, data annotations, relocation records or entry address. This version does not resolve labels, expand aliases or execute the code. Fence accepts no arguments or two nonempty ordered subsets of iorw. Fence.i is also recognized.
+
+The optional oracle needs Clang with RISC-V support and llvm-objcopy on PATH. It compares binary output against LLVM and reassembles Kestrel’s disassembly with Clang. A fixed seed covers every supported family, including mixed sign products, split branch fields and immediate shifts.
