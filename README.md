@@ -82,3 +82,7 @@ Run `mise run beacon` for a GPIO and PWM demo that produces `build/beacon.vcd`. 
 ## Expressions and local labels
 
 See the [dispatch table example](examples/dispatch.s) and [assembler expression guide](docs/releases/v0.12.0.md) for numeric labels, named constants, arithmetic, origin padding and label differences. Run `mise run expressions` to compare against LLVM.
+
+## Static libraries
+
+The [library guide](docs/releases/v0.13.0.md) covers GNU and BSD archive reading, deterministic archive creation and symbol-driven extraction. Run `mise run archives` with LLVM installed or `mise run run -- link-trace --help` for usage.
