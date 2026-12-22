@@ -89,3 +89,6 @@ run = "python tools/collect.py"
 
 [tasks.macros]
 run = "python tools/macros.py"
+
+[tasks.lines]
+run = "python tools/lines.py"

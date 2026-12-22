@@ -1,0 +1,11 @@
+break-line main.c,15
+continue
+expect stop,breakpoint
+expect pc,main
+source
+step-line
+expect stop,step-line
+source
+continue
+expect stop,ebreak
+expect uart,"Sum of squares = 204\n"
