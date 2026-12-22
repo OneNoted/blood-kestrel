@@ -13,9 +13,9 @@ struct Module {
 fn new_module() -> Module {
     let m = Module {}
     m.sections.push(Section {})
-    m.sections.push(Section { name: ".rodata", align: 1 })
-    m.sections.push(Section { name: ".data", align: 1 })
-    m.sections.push(Section { name: ".bss", align: 1 })
+    m.sections.push(Section { name: ".rodata", align: 1, group: 1 })
+    m.sections.push(Section { name: ".data", align: 1, group: 2 })
+    m.sections.push(Section { name: ".bss", align: 1, group: 3 })
     m
 }
 
@@ -43,8 +43,7 @@ fn section_directive(mut m: Module, stmt: Line) -> bool fails { Invalid } {
         return true
     }
     if op == ".section" {
-        arity(stmt,1)?
-        switch_section(mut m,stmt.args[0])?
+        named_section(mut m,stmt)?
     } else if op == ".text" || op == ".rodata" || op == ".data" || op == ".bss" {
         arity(stmt,0)?
         switch_section(mut m,op)?
@@ -68,10 +67,20 @@ fn aligned(value: u64, align: u64) -> u64 {
 fn addresses(m: Module, base: u64) -> Vec<u64> fails { Invalid } {
     if base > 4294967295 { fail Invalid { why: "base exceeds 32 bits" } }
     let starts: Vec<u64> = []
-    let pos = base
+    let max_align: [u64;4] = [1;4]
     for s in m.sections {
-        if s.data.len() > 0 || s.labels.len() > 0 { pos = aligned(pos,s.align) }
-        starts.push(pos)
+        starts.push(0)
+        if s.align > max_align[s.group] { max_align[s.group] = s.align }
+    }
+    let pos = base
+    let group: u64 = 4
+    for i in grouped_sections(m) {
+        let s = m.sections[i]
+        if s.data.len() > 0 || s.labels.len() > 0 {
+            if group != s.group { group = s.group; pos = aligned(pos,max_align[group]) }
+            pos = aligned(pos,s.align)
+        }
+        starts[i] = pos
         pos += s.data.len()
         if pos > 4294967296 { fail Invalid { why: "image exceeds 32-bit address space" } }
         if pos-base > 16777216 { fail Invalid { why: "flat image exceeds 16 MiB" } }

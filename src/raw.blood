@@ -45,7 +45,7 @@ pub fn assemble_at(source: str, base: u64) -> Vec<u8> fails { Invalid } {
     let m = parse_module(source)?
     let starts = addresses(m,base)?
     let out: Vec<u8> = []
-    for i in 0..m.sections.len() {
+    for i in grouped_sections(m) {
         while out.len() < starts[i]-base { out.push(0) }
         let section = m.sections[i]
         out.push_bytes(section.data)

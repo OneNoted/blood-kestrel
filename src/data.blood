@@ -49,7 +49,7 @@ fn align_section(mut section: Section, line: Line, compact: bool) fails { Invali
     reserve(section,padding)?
     let fill: u8 = 0
     if line.args.len() == 2 { fill = bounded(integer(line.args[1])?,0,255)?.to_u8() }
-    if line.args.len() == 1 && section.name == ".text" && (padding%4 == 0 || (compact && padding%2 == 0)) {
+    if line.args.len() == 1 && section.group == 0 && (padding%4 == 0 || (compact && padding%2 == 0)) {
         if padding%4 == 2 { emit16(mut section.data,1) }
         for i in 0..(padding/4) { emit32(mut section.data,0x13) }
     } else {

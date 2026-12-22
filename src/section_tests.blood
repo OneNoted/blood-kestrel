@@ -18,3 +18,21 @@ test "section storage and definitions are checked" {
         assert rejected
     }
 }
+test "named sections group code before constants and preserve distinct address anchors" {
+    let source = ".section .text.a,\"ax\",@progbits\nla a0,item\n.section .rodata.msg,\"a\"\n.byte 5\n.section .text.b,\"axR\"\nla a1,item\n.section .data.keep,\"awR\"\n.balign 16\nitem: .word 123"
+    let bytes = assemble_at(source,0x1000)?
+    let input = input_object("a",source)?
+    let linked = link_binary([input],0x1000)?
+    assert bytes.len() == linked.len() && bytes.len() == 36
+    for i in 0..bytes.len() { assert bytes[i] == linked[i] }
+    let elf = read_elf(input.bytes)?
+    assert elf.sections[7].name == ".text.b" && elf.sections[7].flags == 0x200006
+    assert elf.sections[8].name == ".data.keep" && elf.sections[8].flags == 0x200003
+}
+
+test "named section types and permissions follow the section family" {
+    for s in [".section .text.foo,\"aw\"",".section .bss.temp,\"aw\",@progbits",".section .data.tmp\nnop",".section .bss.t\n.byte 2"] {
+        let bad = try { let _ = object(s)?; false } catch { Invalid { why } => why.contains("line") }
+        assert bad
+    }
+}

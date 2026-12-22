@@ -1,10 +1,9 @@
 namespace kestrel
 
 fn section_part(section: Section) -> Part {
-    let p = Part { name: section.name.clone(), align: section.align, flags: 2 }
-    if section.name == ".text" { p.flags = 6 }
-    if section.name == ".data" || section.name == ".bss" { p.flags = 3 }
-    if section.name == ".bss" {
+    let p = Part { name: section.name.clone(), align: section.align, flags: section_flags(section.group) }
+    if section.retain { p.flags = p.flags | 0x200000 }
+    if section.group == 3 {
         p.kind = 8
         p.reserve = section.data.len()
     } else { p.data = section.data.clone() }

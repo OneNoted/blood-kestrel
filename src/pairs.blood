@@ -15,7 +15,7 @@ fn emit_pair(mut section: Section, line: Line, n: u64) fails { Invalid } {
     section.fixups.push(move fix)
     emit32(mut section.data,(temp << 7) | 0x17)
     if load {
-        let anchor = ".L@pc$at"
+        let anchor = ".L@pc${section.name}_$at"
         section.labels.push(Label { name: anchor.clone(), line: n, offset: at })
         section.fixups.push(Fixup { target: anchor, line: n, offset: at+4, kind: 24 })
         emit32(mut section.data,(rd << 7) | (temp << 15) | 0x13)

@@ -13,7 +13,7 @@ fn distance_item(mut section: Section, item: str, width: u64, n: u64) -> bool fa
     let pair = item.split_once("-") ?? return false
     let second = pair.after.trim()
     if second == "" || !symbol_start(second.byte(0)) { return false }
-    if section.name == ".bss" { fail Invalid { why: "label difference in .bss" } }
+    if section.group == 3 { fail Invalid { why: "label difference in .bss" } }
     let first = pair.before.trim()
     if first != "." { validate_name(first)? }
     let end: u64 = 0

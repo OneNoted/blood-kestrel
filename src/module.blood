@@ -15,6 +15,8 @@ struct Fixup {
 }
 
 struct Section {
+    group: u64 = 0
+    retain: bool = false
     differences: Vec<Difference> = []
     align: u64 = 4
     name: str = ".text"
@@ -107,7 +109,7 @@ fn source_line(mut m: Module, text: str, n: u64) fails { Invalid } {
         let start = m.sections[i].data.len()
         let count = m.sections[i].fixups.len()
         data_directive(mut m.sections[i],stmt,n,m.isa.compact)?
-        if m.sections[i].name == ".bss" {
+        if m.sections[i].group == 3 {
             if m.sections[i].fixups.len() != count { fail Invalid { why: "relocation in .bss" } }
             for j in start..m.sections[i].data.len() {
                 if m.sections[i].data[j] != 0 { fail Invalid { why: "nonzero initializer in .bss" } }
@@ -115,7 +117,7 @@ fn source_line(mut m: Module, text: str, n: u64) fails { Invalid } {
         }
     }
     else {
-        if i != 0 { fail Invalid { why: "instructions require .text" } }
+        if m.sections[i].group != 0 { fail Invalid { why: "instructions require .text" } }
         let start = m.sections[i].data.len()
         let compact = stmt.name.starts_with("c.")
         if start%2 != 0 || (!compact && !m.isa.compact && start%4 != 0) { fail Invalid { why: "unaligned instruction" } }
