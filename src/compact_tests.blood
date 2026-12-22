@@ -108,3 +108,14 @@ test "compressed jump relocations reject distant symbols and odd addends" {
         assert rejected
     }
 }
+
+test "code padding falls through at mixed halfword boundaries" {
+    let source = ".option rvc\n.half 0x4509\n.p2align 3\nebreak"
+    let bytes = assemble(source)?
+    assert read16(bytes,2)? == 1 && read32(bytes,4)? == 19
+    let cpu = boot(firmware(source)?)?
+    let stop = run_until(mut cpu,10)
+    assert stop.cause == 3 && cpu.regs[10] == 2 && cpu.retired == 3
+    assert read16(assemble("c.li a0,1\n.balign 4,85")?,2)? == 0x5555
+    assert read16(assemble("c.li a0,1\n.data\n.half 5\n.balign 4")?,6)? == 0
+}

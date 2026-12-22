@@ -33,6 +33,12 @@ fn switch_section(mut m: Module, name: str) fails { Invalid } {
 
 fn section_directive(mut m: Module, stmt: Line) -> bool fails { Invalid } {
     let op = stmt.name
+    if op == ".option" {
+        arity(stmt,1)?
+        if stmt.args[0] != "rvc" { fail Invalid { why: "expected .option rvc" } }
+        m.isa.compact = true
+        return true
+    }
     if op == ".section" {
         arity(stmt,1)?
         switch_section(mut m,stmt.args[0])?

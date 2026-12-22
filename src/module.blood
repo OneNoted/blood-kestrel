@@ -94,7 +94,7 @@ fn source_line(mut m: Module, text: str, n: u64) fails { Invalid } {
     if stmt.name.starts_with(".") {
         let start = m.sections[i].data.len()
         let count = m.sections[i].fixups.len()
-        data_directive(mut m.sections[i],stmt,n)?
+        data_directive(mut m.sections[i],stmt,n,m.isa.compact)?
         if m.sections[i].name == ".bss" {
             if m.sections[i].fixups.len() != count { fail Invalid { why: "relocation in .bss" } }
             for j in start..m.sections[i].data.len() {
