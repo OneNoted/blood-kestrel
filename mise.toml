@@ -86,3 +86,6 @@ run = "python tools/archives.py"
 
 [tasks.collect]
 run = "python tools/collect.py"
+
+[tasks.macros]
+run = "python tools/macros.py"
