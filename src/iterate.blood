@@ -48,6 +48,7 @@ fn expand_iteration(mut state: Expansion, rows: Vec<SourceRow>, begin: u64, end:
     let header = parse_line(rows[begin].text)?
     let values = iteration_values(header)?
     for value in values {
+        if state.returning { break }
         let args = Map.new<str,str>()
         args.insert(header.args[0],value)
         let body = instantiate(mut state,rows,begin+1,stop,args)?

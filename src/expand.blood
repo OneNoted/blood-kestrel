@@ -7,6 +7,8 @@ struct SourceRow {
 }
 
 struct Expansion {
+    calls: u64 = 0
+    returning: bool = false
     macros: Map<str,Macro> = Map.new<str,Macro>()
     invocations: u64 = 0
     module: Module
@@ -54,6 +56,12 @@ fn repeat_count(m: Module, row: SourceRow) -> u64 fails { Invalid } {
 fn expand_one(mut state: Expansion, rows: Vec<SourceRow>, i: u64, end: u64, depth: u64) -> u64 fails { Invalid } {
     let row = rows[i]
     spend(mut state,row.text.len()+1)?
+    if row.op == ".exitm" {
+        arity(parse_line(row.text)?,0)?
+        if state.calls == 0 { fail Invalid { why: ".exitm outside a macro" } }
+        state.returning = true
+        return i+1
+    }
     if row.op == ".macro" { return define_macro(mut state,rows,i,end)? }
     if row.op == ".endm" { fail Invalid { why: "unexpected .endm" } }
     if row.op == ".purgem" {
@@ -76,6 +84,7 @@ fn expand_one(mut state: Expansion, rows: Vec<SourceRow>, i: u64, end: u64, dept
         let stop = block_end(rows,i,end,".rept",".endr")?
         let count = repeat_count(state.module,row)?
         for iteration in 0..count {
+            if state.returning { break }
             spend(mut state,0)?
             expand_range(mut state,rows,i+1,stop,depth+1)?
         }
@@ -98,7 +107,7 @@ fn expand_one(mut state: Expansion, rows: Vec<SourceRow>, i: u64, end: u64, dept
 fn expand_range(mut state: Expansion, rows: Vec<SourceRow>, begin: u64, end: u64, depth: u64) fails { Invalid } {
     if depth > 32 { fail Invalid { why: "assembly expansion nesting exceeds 32" } }
     let i = begin
-    while i < end {
+    while i < end && !state.returning {
         let n = rows[i].line
         try { i = expand_one(mut state,rows,i,end,depth)? }
         catch { Invalid { why } => fail Invalid { why: "line $n: $why" } }

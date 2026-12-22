@@ -86,5 +86,8 @@ fn bind_parameters(m: Macro, call: Line) -> Map<str,str> fails { Invalid } {
 fn invoke(mut state: Expansion, m: Macro, row: SourceRow, depth: u64) fails { Invalid } {
     let values = bind_parameters(m,parse_line(row.text)?)?
     let body = instantiate(mut state,m.body,0,m.body.len(),values)?
+    state.calls += 1
     expand_range(mut state,body,0,body.len(),depth+1)?
+    state.calls -= 1
+    state.returning = false
 }

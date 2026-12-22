@@ -35,7 +35,12 @@ fn interpolate(text: str, values: Map<str,str>, id: u64, nested: bool) -> str fa
             while pos < text.len() && name_byte(text.byte(pos)) { pos += 1 }
             let name = text[begin..pos]
             if values.lookup(name) is .Some(arg) { out.push(arg) }
-            else if quoted || nested { out.push(text[begin-1..pos]) }
+            else if quoted || nested {
+                if nested && pos+3 <= text.len() && text.byte(pos) == 92 && text.byte(pos+1) == 40 && text.byte(pos+2) == 41 {
+                    pos += 3
+                }
+                out.push(text[begin-1..pos])
+            }
             else { fail Invalid { why: "unknown macro argument '$name'" } }
         }
         if out.len() > 1048576 { fail Invalid { why: "expanded line exceeds 1 MiB" } }

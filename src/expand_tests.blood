@@ -79,3 +79,16 @@ test "list iteration rejects malformed headers and unbalanced blocks" {
         assert bad
     }
 }
+test "exitm inside nested conditional and repetition returns only from the active call" {
+    let source = ".macro child n\n.byte \\n\n.rept 3\n.if \\n\n.exitm\n.endif\n.byte 0\n.endr\n.endm\n.macro parent\nchild 1\nchild 0\n.byte 9\n.endm\nparent"
+    let bytes = assemble(source)?
+    assert bytes.len() == 6 && bytes[0] == 1 && bytes[5] == 9
+    let bad = try { let _ = expand(".exitm")?; false } catch { Invalid { why } => why.contains("outside") }
+    assert bad
+}
+
+test "outer macro interpolation preserves concatenation for an inner iteration variable" {
+    let source = ".macro generate\n.irp item,red,blue\n\\item\\()_base: .byte 1\n.endr\n.endm\ngenerate"
+    let map = symbol_map(source,0)?
+    assert map.contains("red_base") && map.contains("blue_base")
+}
