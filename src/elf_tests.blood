@@ -44,3 +44,13 @@ test "RELA records bind symbols and retain signed addends" {
     assert read32(bytes,data+4)? == 0x101
     assert read32(bytes,data+8)? == 0xfffffff8
 }
+
+test "architecture attributes follow executable instructions only" {
+    let base = parse_module("ret\n.word 0x02000033\n.data\n.word 0x100f")?
+    assert architecture(base.isa) == "rv32i2p1"
+    let ext = parse_module("mulhsu x1,x2,x3\nfence.i")?
+    assert architecture(ext.isa) == "rv32i2p1_m2p0_zifencei2p0_zmmul1p0"
+    let part = attributes(ext.isa)?
+    assert read32(part.data,1)? == part.data.len()-1
+    assert read32(part.data,12)? == part.data.len()-11
+}

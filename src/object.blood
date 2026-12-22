@@ -24,6 +24,7 @@ pub fn object(source: str) -> Vec<u8> fails { Invalid } {
             parts.push(relocation_part(section,i+1,symtab,symbols)?)
         }
     }
+    parts.push(attributes(m.isa)?)
     let elf = elf_header(1,0,0,parts.len())
     finish_elf(mut elf,parts)?
     elf

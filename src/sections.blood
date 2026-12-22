@@ -1,6 +1,7 @@
 namespace kestrel
 
 struct Module {
+    isa: Extensions = Extensions {}
     sections: Vec<Section> = []
     declarations: Vec<Symbol> = []
     active: u64 = 0
