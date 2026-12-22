@@ -13,7 +13,8 @@ pub struct Machine {
 pub fn boot(bytes: Vec<u8>) -> Machine fails { Invalid } {
     let mem = load(bytes)?
     let entry = mem.entry
-    Machine { mem: move mem, pc: entry }
+    let control = Control { compact: mem.compact }
+    Machine { mem: move mem, pc: entry, control: control }
 }
 
 fn register(cpu: Machine, index: u64) -> u64 {
@@ -21,13 +22,14 @@ fn register(cpu: Machine, index: u64) -> u64 {
 }
 
 pub fn step(mut cpu: Machine) fails { Fault } {
-    let word = fetch(cpu.mem,cpu.pc)?
+    let instruction = fetch_instruction(cpu.mem,cpu.pc)?
+    let word = instruction.word
     let opcode = word & 127
     let code = (word >> 12) & 7
     let rd = (word >> 7) & 31
     let a = register(cpu,(word >> 15) & 31)
     let b = register(cpu,(word >> 20) & 31)
-    let next = (cpu.pc+4) & 0xffffffff
+    let next = (cpu.pc+instruction.size) & 0xffffffff
     let value: u64 = 0
     if opcode == 0x37 { value = word & 0xfffff000 }
     else if opcode == 0x17 { value = (cpu.pc+(word & 0xfffff000)) & 0xffffffff }
@@ -37,14 +39,14 @@ pub fn step(mut cpu: Machine) fails { Fault } {
         store_register(mut cpu,word,code,a,b)?
         rd = 0
     } else if opcode == 0x63 {
-        if taken(word,code,a,b)? { next = target_address(cpu.pc,branch_offset(word),false)? }
+        if taken(word,code,a,b)? { next = target_address(cpu.pc,branch_offset(word),false,cpu.mem.compact)? }
         rd = 0
     } else if opcode == 0x6f {
         value = next
-        next = target_address(cpu.pc,jump_offset(word),false)?
+        next = target_address(cpu.pc,jump_offset(word),false,cpu.mem.compact)?
     } else if opcode == 0x67 && code == 0 {
         value = next
-        next = target_address(a,sign(word >> 20,12),true)?
+        next = target_address(a,sign(word >> 20,12),true,cpu.mem.compact)?
     } else if opcode == 15 && (code == 0 || code == 1) {
         rd = 0
     } else if word == 0x10500073 {

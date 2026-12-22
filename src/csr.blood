@@ -1,6 +1,7 @@
 namespace kestrel
 
 pub struct Control {
+    compact: bool = false
     configured: bool = false
     status: u64 = 0x1800
     enable: u64 = 0
@@ -33,7 +34,7 @@ fn high_half(old: u64, value: u64) -> u64 {
 
 fn csr_read(c: Control, address: u64, word: u64) -> u64 fails { Fault } {
     if address == 0x300 { return c.status }
-    if address == 0x301 { return 0x40001100 }
+    if address == 0x301 { return 0x40001100 | (flag(c.compact) << 2) }
     if address == 0x304 { return c.enable }
     if address == 0x305 { return c.vector }
     if address == 0x340 { return c.scratch }
@@ -56,7 +57,7 @@ fn csr_write(mut c: Control, address: u64, value: u64, word: u64) fails { Fault 
     else if address == 0x304 { c.enable = value & 0x888 }
     else if address == 0x305 { c.vector = value & 0xfffffffd; c.configured = true }
     else if address == 0x340 { c.scratch = value }
-    else if address == 0x341 { c.epc = value & 0xfffffffc }
+    else if address == 0x341 { c.epc = value & (if c.compact { 0xfffffffeu64 } else { 0xfffffffcu64 }) }
     else if address == 0x342 { c.cause = value }
     else if address == 0x343 { c.value = value }
     else if address == 0xb00 { c.cycles = low_half(c.cycles,value) }

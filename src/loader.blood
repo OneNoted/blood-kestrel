@@ -8,6 +8,7 @@ pub struct Region {
 }
 
 pub struct Memory {
+    compact: bool = false
     entry: u64
     regions: Vec<Region> = []
 }
@@ -40,8 +41,9 @@ fn map_load(mut mem: Memory, bytes: Vec<u8>, at: u64) fails { Invalid } {
 
 pub fn load(bytes: Vec<u8>) -> Memory fails { Invalid } {
     let elf = read_elf(bytes)?
-    if elf.kind != 2 || elf.flags != 0 { fail Invalid { why: "expected static uncompressed RV32 ILP32 executable" } }
-    let mem = Memory { entry: elf.entry }
+    if elf.kind != 2 || elf.flags > 1 { fail Invalid { why: "expected static RV32 ILP32 executable" } }
+    let mem = Memory { entry: elf.entry, compact: elf.flags == 1 }
+    let alignment = if mem.compact { 2u64 } else { 4u64 }
     let pos = read32(bytes,28)?
     let count = read16(bytes,44)?
     if pos < 52 || count == 0 || count > 128 || read16(bytes,42)? != 32 {
@@ -55,7 +57,7 @@ pub fn load(bytes: Vec<u8>) -> Memory fails { Invalid } {
         if kind == 1 { map_load(mut mem,bytes,at)? }
     }
     for region in mem.regions {
-        if (region.flags & 1) != 0 && elf.entry%4 == 0 && elf.entry >= region.address && elf.entry+4 <= region.address+region.data.len() {
+        if (region.flags & 1) != 0 && elf.entry%alignment == 0 && elf.entry >= region.address && elf.entry+alignment <= region.address+region.data.len() {
             return mem
         }
     }

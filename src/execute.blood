@@ -1,9 +1,9 @@
 namespace kestrel
 
-fn target_address(base: u64, displacement: i64, indirect: bool) -> u64 fails { Fault } {
+fn target_address(base: u64, displacement: i64, indirect: bool, compact: bool) -> u64 fails { Fault } {
     let target = wrap32(base.to_i64()+displacement)
     if indirect { target = target & 0xfffffffe }
-    if target%4 != 0 { fail Fault { cause: 0, value: target, why: "misaligned instruction target" } }
+    if !compact && target%4 != 0 { fail Fault { cause: 0, value: target, why: "misaligned instruction target" } }
     target
 }
 
