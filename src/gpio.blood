@@ -14,7 +14,7 @@ pub struct Gpio {
 
 pub fn pins(cpu: Machine) -> u64 {
     let g = cpu.gpio
-    (g.external & (g.direction ^ 0xffffffff)) | (g.output & g.direction)
+    (g.external & (g.direction ^ 0xffffffff)) | (pwm_outputs(cpu) & g.direction)
 }
 
 fn refresh_external(mut cpu: Machine) {

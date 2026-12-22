@@ -1,6 +1,7 @@
 namespace kestrel
 
 pub struct Machine {
+    pwm: Pwm = Pwm {}
     gpio: Gpio = Gpio {}
     last_rd: u64 = 0
     last: Fetched = Fetched { word: 0, size: 0 }
@@ -71,4 +72,5 @@ pub fn step(mut cpu: Machine) fails { Fault } {
     cpu.last = instruction
     cpu.last_rd = rd
     retire(mut cpu.control,word)
+    advance_pwm(mut cpu)
 }

@@ -43,3 +43,42 @@ test "GPIO firmware sleeps until a selected edge wakes an external interrupt" {
     assert stop.cause == 3 && cpu.control.cause == 0x8000000b
     assert cpu.regs[12] == 1 && cpu.gpio.pending == 0
 }
+test "pulse width and period updates latch together while firmware sleeps" {
+    let cpu = boot(firmware("wfi\nebreak")?)?
+    gpio_write(mut cpu,4,3)?
+    gpio_write(mut cpu,24,3)?
+    gpio_write(mut cpu,28,3)?
+    pwm_write(mut cpu,4,4)?
+    pwm_write(mut cpu,8,2)?
+    pwm_write(mut cpu,12,1)?
+    pwm_write(mut cpu,0,1)?
+    cycle(mut cpu)?
+    assert cpu.pwm.phase == 0 && pins(cpu) == 1
+    pwm_write(mut cpu,8,1)?
+    pwm_write(mut cpu,4,3)?
+    pwm_write(mut cpu,12,2)?
+    for value in [1u64,0u64,0u64,2u64,0u64,0u64,2u64] {
+        cycle(mut cpu)?
+        assert pins(cpu) == value
+    }
+    assert cpu.gpio.pending == 3 && cpu.control.waiting
+    pwm_write(mut cpu,0,0)?
+    assert pins(cpu) == 0 && !cpu.pwm.active
+}
+
+test "PWM software fallback survives writes during forced low and high" {
+    let source = "li a0,0x10010000\nli a1,3\nsw a1,4(a0)\nsw a1,76(a0)\nsw a1,64(a0)\nsw a1,8(a0)\nlw s0,0(a0)\nsw a1,72(a0)\nlw s1,0(a0)\nsw zero,64(a0)\nlw s2,0(a0)\nebreak"
+    let cpu = boot(firmware(source)?)?
+    let stop = run_until(mut cpu,24)
+    assert stop.cause == 3 && cpu.regs[8] == 0 && cpu.regs[9] == 3 && cpu.regs[18] == 3
+}
+
+test "zero PWM period faults without damaging pending configuration" {
+    let cpu = boot(firmware("ebreak")?)?
+    bus_store(mut cpu,PWM_BASE+4,4,32)?
+    let failed = try {
+        bus_store(mut cpu,PWM_BASE+4,4,0)?
+        false
+    } catch { Fault { cause, value, why } => cause == 7 && value == PWM_BASE+4 }
+    assert failed && bus_load(mut cpu,PWM_BASE+4,4)? == 32
+}

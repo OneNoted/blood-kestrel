@@ -15,9 +15,10 @@ fn machine_return(mut c: Control) -> u64 {
     c.epc
 }
 
-fn tick(mut c: Control) {
-    c.cycles = next_counter(c.cycles)
-    c.time = next_counter(c.time)
+fn tick(mut cpu: Machine) {
+    cpu.control.cycles = next_counter(cpu.control.cycles)
+    cpu.control.time = next_counter(cpu.control.time)
+    advance_pwm(mut cpu)
 }
 
 pub fn cycle(mut cpu: Machine) fails { Fault } {
@@ -30,7 +31,7 @@ pub fn cycle(mut cpu: Machine) fails { Fault } {
                 fail Fault { cause: cause, value: value, why: why }
             }
             trap_entry(mut cpu,cause,value,false)
-            tick(mut cpu.control)
+            tick(mut cpu)
         },
     }
 }
