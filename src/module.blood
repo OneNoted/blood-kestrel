@@ -102,6 +102,7 @@ fn source_line(mut m: Module, text: str, n: u64) fails { Invalid } {
         return
     }
     if stmt.name == ".size" && stmt.args.len() == 2 { stmt.args[1] = substitute(m,stmt.args[1]) }
+    if section_selection(mut m,stmt,n)? { return }
     if section_directive(mut m,stmt)? { return }
     expand_constants(m,mut stmt)
     let i = m.active
@@ -142,6 +143,10 @@ fn parse_module(source: str) -> Module fails { Invalid } {
         n += 1
         try { source_line(mut m,text,n)? }
         catch { Invalid { why } => fail Invalid { why: "line $n: $why" } }
+    }
+    if m.stack.len() > 0 {
+        let open = m.stack[m.stack.len()-1]
+        fail Invalid { why: "line ${open.line}: missing .popsection" }
     }
     check_numbered(m)?
     resolve_distances(mut m)?

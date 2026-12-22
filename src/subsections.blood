@@ -61,3 +61,37 @@ fn grouped_sections(m: Module) -> Vec<u64> {
     }
     order
 }
+@derive(Copy)
+struct Selection {
+    section: u64
+    previous: u64
+    line: u64
+}
+
+fn section_selection(mut m: Module, stmt: Line, n: u64) -> bool fails { Invalid } {
+    let op = stmt.name
+    let current = m.active
+    if op == ".popsection" {
+        arity(stmt,0)?
+        let prior = m.stack.pop() ?? fail Invalid { why: "unmatched .popsection" }
+        m.active = prior.section
+        m.previous = prior.previous
+        return true
+    }
+    if op == ".previous" {
+        arity(stmt,0)?
+        if m.previous >= m.sections.len() { fail Invalid { why: "no previous section" } }
+        m.active = m.previous
+    } else if op == ".pushsection" || op == ".section" {
+        if op == ".pushsection" {
+            if m.stack.len() >= 64 { fail Invalid { why: "section nesting exceeds 64" } }
+            m.stack.push(Selection { section: current, previous: m.previous, line: n })
+        }
+        named_section(mut m,stmt)?
+    } else if op == ".text" || op == ".rodata" || op == ".data" || op == ".bss" {
+        arity(stmt,0)?
+        switch_section(mut m,op)?
+    } else { return false }
+    if current != m.active { m.previous = current }
+    true
+}

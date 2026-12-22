@@ -36,3 +36,16 @@ test "named section types and permissions follow the section family" {
         assert bad
     }
 }
+test "popping nested data sections restores both current and previous sections" {
+    let src = ".data\n.byte 2\n.text\n.pushsection .rodata.msg,\"a\"\n.byte 1\n.pushsection .bss.temp,\"aw\",@nobits\n.zero 4\n.popsection\n.byte 3\n.popsection\nnop\n.previous\n.byte 4\n.previous\nret"
+    let bytes = assemble(src)?
+    assert bytes.len() == 16 && bytes[8] == 1 && bytes[9] == 3 && bytes[10] == 2 && bytes[11] == 4
+    assert read32(bytes,4)? == encode("ret")?
+}
+
+test "section history errors report the unmatched line" {
+    for s in [".previous",".popsection",".pushsection .bss\n.zero 4"] {
+        let rejected = try { let _ = assemble(s)?; false } catch { Invalid { why } => why.contains("line 1") }
+        assert rejected
+    }
+}

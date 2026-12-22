@@ -1,6 +1,8 @@
 namespace kestrel
 
 struct Module {
+    previous: u64 = 1024
+    stack: Vec<Selection> = []
     occurrences: [u64;10] = [0;10]
     forward: [u64;10] = [0;10]
     constants: Map<str,Constant> = Map.new<str,Constant>()
@@ -42,12 +44,7 @@ fn section_directive(mut m: Module, stmt: Line) -> bool fails { Invalid } {
         m.isa.compact = true
         return true
     }
-    if op == ".section" {
-        named_section(mut m,stmt)?
-    } else if op == ".text" || op == ".rodata" || op == ".data" || op == ".bss" {
-        arity(stmt,0)?
-        switch_section(mut m,op)?
-    } else if op == ".type" || op == ".size" {
+    if op == ".type" || op == ".size" {
         metadata(mut m,stmt)?
     } else if op == ".weak" || op == ".global" || op == ".globl" || op == ".extern" {
         if stmt.args.len() == 0 { fail Invalid { why: "expected a symbol name" } }
