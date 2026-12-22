@@ -17,6 +17,8 @@ mise run run -- --help
 
 With Clang targeting RV32, run `mise run hello`. Kestrel assembles the startup and arithmetic code, links the C program and runs it. Expect `Sum of squares = 204`. The [simulator guide](docs/releases/v0.5.0.md) covers segment permissions, serial output and machine stops. Check arithmetic and ELF interoperability with `mise run simulator`.
 
+For a complete board project, run `mise run gallery` and follow the [kinetic sculpture guide](examples/gallery/README.md). It builds assembly and C, debugs a GPIO interrupt, and produces an ELF, Intel HEX, waveforms and a [coverage report](docs/releases/v0.18.0.md). Run `mise run coverage` to verify the results against LLVM and the recorded traces.
+
 ## From source to words
 
 ```sh

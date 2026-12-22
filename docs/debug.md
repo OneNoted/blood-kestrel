@@ -69,3 +69,14 @@ Start measurement after runtime code initializes sp. The board example uses `unt
 ## Source lines
 
 Use `source [ADDRESS]` for a file, line and column or `??` for unmapped code. The default address is the current PC. Use `break-line PATH,LINE` to set a regular breakpoint at the first statement for that line. A path suffix such as `main.c` works if unambiguous. Clear it by address. Use `step-line [TICKS]` to enter the next mapped file or line, skipping column changes. It defaults to 100,000 ticks and honors other stops. Verify a successful step with `expect stop,step-line`. Invalid or missing metadata disables these commands while leaving instruction debugging available. See the [walkthrough](releases/v0.16.0.md) for a working Clang build.
+
+## Pin controls and branch coverage
+
+`drive MASK,VALUE` updates external pins without advancing time. `expect pins,MASK,VALUE` checks the resolved levels. `until-pins MASK,VALUE[,TICKS]` stops as soon as the levels match, including at the current tick. The default budget is 100,000 ticks. Use `expect stop,pins` for a successful match.
+
+Use the following read-only names with `regs` and `expect`.
+
+- GPIO supports `gpio.pins`, `gpio.direction`, `gpio.output`, `gpio.rising`, `gpio.falling`, `gpio.pending`, `gpio.enable` and `gpio.external`.
+- PWM supports `pwm.enable`, `pwm.phase`, the staged values `pwm.period`, `pwm.duty`, `pwm.mask` and active values `pwm.live_period`, `pwm.live_duty`, `pwm.live_mask`.
+
+Enable `profile on` to count retired instructions. Run `branches` for observed branch outcomes, `coverage` for per-file totals or `coverage misses` to list missing lines and edge directions. The [coverage guide](releases/v0.18.0.md) covers report limits and combined LCOV export.
