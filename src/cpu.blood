@@ -61,6 +61,5 @@ pub fn step(mut cpu: Machine) fails { Fault } {
     if rd != 0 { cpu.regs[rd] = value }
     cpu.pc = next
     cpu.retired += 1
-    tick(mut cpu.control)
-    cpu.control.instret = next_counter(cpu.control.instret)
+    retire(mut cpu.control,word)
 }

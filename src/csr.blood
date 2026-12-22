@@ -80,3 +80,15 @@ fn csr_access(mut c: Control, word: u64, code: u64, a: u64) -> u64 fails { Fault
     }
     old
 }
+
+fn retire(mut c: Control, word: u64) {
+    let address: u64 = 0
+    if (word & 127) == 0x73 {
+        let op = (word >> 12) & 3
+        let source = (word >> 15) & 31
+        if op == 1 || (op > 1 && source != 0) { address = word >> 20 }
+    }
+    if address != 0xb00 && address != 0xb80 { c.cycles = next_counter(c.cycles) }
+    if address != 0xb02 && address != 0xb82 { c.instret = next_counter(c.instret) }
+    c.time = next_counter(c.time)
+}
