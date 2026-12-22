@@ -1,0 +1,16 @@
+period 10
+limit 1600
+stop limit
+drive 300,15,2
+drive 310,15,0
+seen 500,".?"
+drive 600,15,9
+drive 610,15,0
+check 850,1792,512
+drive 900,15,1
+drive 910,15,0
+check 1100,1792,512
+drive 1200,15,8
+drive 1210,15,0
+check 1500,1792,0
+uart ".?L!."

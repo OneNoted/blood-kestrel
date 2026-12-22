@@ -95,3 +95,9 @@ run = "python tools/lines.py"
 
 [tasks.link-lines]
 run = "python tools/link_lines.py"
+
+[tasks.gallery]
+run = "python tools/gallery.py"
+
+[tasks.coverage]
+run = "python tools/coverage.py"

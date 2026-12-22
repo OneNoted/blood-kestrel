@@ -1,0 +1,30 @@
+profile on
+until sleep
+expect word,brightness,24
+expect word,mode,0
+expect uart,"."
+step
+drive 15,1
+expect gpio.pending,1
+break-line panel.c,42
+continue
+source
+expect csr.mcause,0x8000000b
+bt
+drive 15,0
+clear
+until-pins 1024,1024,200
+expect stop,pins
+until sleep
+expect word,mode,1
+expect uart,".>"
+until-pins 512,512,100
+expect pwm.live_duty,24
+regs gpio.pins,pwm.phase
+drive 15,2
+until-pins 1280,1280,200
+drive 15,0
+until sleep
+expect word,mode,2
+expect uart,".><"
+coverage misses
