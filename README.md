@@ -102,3 +102,9 @@ Run `mise run run -- expand examples/banner.s` to inspect macro output. The [mac
 Follow the [Clang walkthrough](docs/releases/v0.16.0.md) to list source locations with `lines` and step through C code. Run `mise run lines` for LLVM line-table comparisons.
 
 Use `obj INPUT.s OUTPUT.o --debug-lines` and pass `--debug-lines` before inputs on `link` or `flash` for [mixed assembly and C debugging](docs/releases/v0.17.0.md). Run `mise run link-lines` to compare with LLD.
+
+## Shared-memory simulation
+
+Run `mise run tickets` to compile the [four-hart C example](examples/tickets/worker.c). Try `mise run run -- cluster build/tickets/firmware.elf 4 10000 4 311` to vary the schedule. The [atomic operations guide](docs/releases/v0.19.0.md) covers RV32A, Zabha and Zacas, including the limits of the simulator’s memory model. Run `mise run atomics` for LLVM comparisons.
+
+`cluster INPUT.elf HARTS [LIMIT [QUANTUM [SEED]]]` accepts 1 through 8 harts. They share executable memory, RAM, UART, pins, PWM and time. Registers, software interrupts, timer comparators and cycle counters are private. Firmware must allocate its own per-hart stacks. EBREAK halts only the issuing hart. Exit status 0 means every hart halted, independent of the reported a0 values. Exceeding the global tick limit returns 3. Other simulation errors return 2 and identify the failing hart. The maximum limit is 1,000,000 ticks. The maximum quantum is 10,000 ticks. A zero seed selects fixed round-robin scheduling.

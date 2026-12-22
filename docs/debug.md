@@ -80,3 +80,7 @@ Use the following read-only names with `regs` and `expect`.
 - PWM supports `pwm.enable`, `pwm.phase`, the staged values `pwm.period`, `pwm.duty`, `pwm.mask` and active values `pwm.live_period`, `pwm.live_duty`, `pwm.live_mask`.
 
 Enable `profile on` to count retired instructions. Run `branches` for observed branch outcomes, `coverage` for per-file totals or `coverage misses` to list missing lines and edge directions. The [coverage guide](releases/v0.18.0.md) covers report limits and combined LCOV export.
+
+## Atomics
+
+`reservation` shows the current reserved address. `reservation none` asserts that no reservation is held, and `reservation ADDRESS` checks the actual word address. Debugger stops leave a reservation intact. AMO watchpoints match either read or write mode and show the old and new values in a single event. Profiles count both accesses. Failed compare-exchange records a read, while an unsuccessful SC records no transfer.
