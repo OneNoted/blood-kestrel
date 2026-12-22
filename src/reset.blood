@@ -30,13 +30,6 @@ fn physical_image(bytes: Vec<u8>, b: Board) -> Vec<u8> fails { Invalid } {
     flatten(image,b.flash.base,0)?
 }
 
-fn fill_bank(mut data: Vec<u8>, size: u64, fill: u8) {
-    let chunk: Vec<u8> = []
-    while chunk.len() < 1024 && chunk.len() < size-data.len() { chunk.push(fill) }
-    while size-data.len() >= 1024 { data.push_bytes(chunk) }
-    while data.len() < size { data.push(fill) }
-}
-
 pub fn reset(bytes: Vec<u8>, b: Board) -> Machine fails { Invalid } {
     validate_board(b)?
     let image = load(bytes)?

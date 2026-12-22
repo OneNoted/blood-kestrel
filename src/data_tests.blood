@@ -37,3 +37,16 @@ test "strings reject missing delimiters and invalid escapes" {
         assert rejected
     }
 }
+test "org and fill advance relative section offsets with little endian patterns" {
+    let bytes = assemble(".equ N,4\n.fill N,3,0x123456\n.org N*4,85\n.fill 257,2,-2\n.fill 0")?
+    assert bytes.len() == 530
+    assert bytes[0] == 0x56 && bytes[11] == 0x12 && bytes[15] == 85
+    assert read16(bytes,16)? == 0xfffe && read16(bytes,528)? == 0xfffe
+}
+
+test "fill and origin reject invalid growth before allocating and respect nobits" {
+    for s in [".byte 0\n.org 0",".org 0xffffffff",".fill 4294967295,4",".fill 2,1,-129",".fill 4,0",".bss\n.org 4,255"] {
+        let rejected = try { let _ = assemble(s)?; false } catch { Invalid { why } => why.contains("line") }
+        assert rejected
+    }
+}

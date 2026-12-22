@@ -59,6 +59,8 @@ fn align_section(mut section: Section, line: Line, compact: bool) fails { Invali
 
 fn data_directive(mut section: Section, line: Line, n: u64, compact: bool) fails { Invalid } {
     let op = line.name
+    if op == ".org" { origin(mut section,line)?; return }
+    if op == ".fill" { repeated_data(mut section,line)?; return }
     if op == ".ascii" || op == ".asciz" || op == ".string" {
         if line.args.len() == 0 { fail Invalid { why: "expected a string" } }
         for item in line.args {
@@ -79,7 +81,7 @@ fn data_directive(mut section: Section, line: Line, n: u64, compact: bool) fails
         reserve(section,count)?
         let fill: u8 = 0
         if line.args.len() == 2 { fill = bounded(integer(line.args[1])?,0,255)?.to_u8() }
-        for i in 0..count { section.data.push(fill) }
+        fill_bank(mut section.data,section.data.len()+count,fill)
         return
     }
     let width: u64 = 0
@@ -89,4 +91,40 @@ fn data_directive(mut section: Section, line: Line, n: u64, compact: bool) fails
     else { fail Invalid { why: "unknown directive '$op'" } }
     if line.args.len() == 0 { fail Invalid { why: "missing data values" } }
     for item in line.args { emit_value(mut section,item,width,n)? }
+}
+fn origin(mut section: Section, line: Line) fails { Invalid } {
+    if line.args.len() != 2 { arity(line,1)? }
+    let at = absolute_size(line.args[0])?
+    if at < section.data.len() { fail Invalid { why: ".org cannot move backwards" } }
+    let count = at-section.data.len()
+    reserve(section,count)?
+    let fill: u8 = 0
+    if line.args.len() == 2 { fill = bounded(integer(line.args[1])?,0,255)?.to_u8() }
+    fill_bank(mut section.data,at,fill)
+}
+
+fn repeated_data(mut section: Section, line: Line) fails { Invalid } {
+    let n = line.args.len()
+    if n < 1 || n > 3 { fail Invalid { why: "expected .fill count[,width[,value]]" } }
+    let count = absolute_size(line.args[0])?
+    let width: u64 = 1
+    if n > 1 { width = bounded(integer(line.args[1])?,1,4)?.to_u64() }
+    let value: i64 = 0
+    if n == 3 { value = integer(line.args[2])? }
+    let limit = 1i64 << (8*width)
+    let pattern = bits(bounded(value,-(limit/2),limit-1)?,8*width)
+    let length = count*width
+    reserve(section,length)?
+    if width == 1 { fill_bank(mut section.data,section.data.len()+length,pattern.to_u8()); return }
+    let block: Vec<u8> = []
+    let batch = if count < 256 { count } else { 256u64 }
+    for i in 0..batch {
+        for j in 0..width { block.push(((pattern >> (8*j)) & 255).to_u8()) }
+    }
+    let remaining = length
+    while remaining > 0 {
+        if remaining < block.len() { section.data.push_bytes(block.slice(0,remaining)); return }
+        section.data.push_bytes(block)
+        remaining -= block.len()
+    }
 }

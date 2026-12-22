@@ -36,3 +36,10 @@ fn intern(mut table: Vec<u8>, name: str) -> u64 {
     table.push(0)
     at
 }
+
+fn fill_bank(mut data: Vec<u8>, size: u64, fill: u8) {
+    let chunk: Vec<u8> = []
+    while chunk.len() < 1024 && chunk.len() < size-data.len() { chunk.push(fill) }
+    while size-data.len() >= 1024 { data.push_bytes(chunk) }
+    while data.len() < size { data.push(fill) }
+}
