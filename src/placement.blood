@@ -28,7 +28,7 @@ fn startup_symbols(mut plan: Plan, b: Board) fails { Invalid } {
 
 fn board_plan(inputs: Vec<Input>, b: Board) -> Plan fails { Invalid } {
     validate_board(b)?
-    let plan = collect_inputs(inputs)?
+    let plan = collect_inputs(inputs,b.entry)?
     let text_end = place_block(mut plan,0,b.flash.base)?
     let fixed_end = place_block(mut plan,1,text_end)?
     let data_end = place_block(mut plan,2,b.ram.base)?

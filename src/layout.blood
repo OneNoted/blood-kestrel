@@ -6,6 +6,7 @@ pub struct Input {
 }
 
 struct Unit {
+    source: u64 = 0
     path: str
     elf: Elf
     starts: Vec<u64> = []
@@ -21,6 +22,7 @@ struct Block {
 }
 
 struct Plan {
+    reasons: Vec<str> = []
     compact: bool = false
     units: Vec<Unit> = []
     blocks: Vec<Block> = []
@@ -80,26 +82,20 @@ fn place_block(mut plan: Plan, index: u64, cursor: u64) -> u64 fails { Invalid }
     pos
 }
 
-fn collect_inputs(inputs: Vec<Input>) -> Plan fails { Invalid } {
+fn collect_inputs(inputs: Vec<Input>, entry: str) -> Plan fails { Invalid } {
     if inputs.len() == 0 { fail Invalid { why: "no input objects" } }
     let plan = Plan {}
     plan.blocks.push(Block { name: ".text", flags: 6 })
     plan.blocks.push(Block { name: ".rodata", flags: 2 })
     plan.blocks.push(Block { name: ".data", flags: 3 })
     plan.blocks.push(Block { name: ".bss", flags: 3 })
-    for input in inputs {
-        try {
-            let unit = read_unit(input)?
-            if unit.elf.flags == 1 { plan.compact = true }
-            plan.units.push(move unit)
-        } catch { Invalid { why } => fail Invalid { why: "${input.path}: $why" } }
-    }
+    select_libraries(mut plan,inputs,entry)?
     plan
 }
 
-fn link_plan(inputs: Vec<Input>, base: u64) -> Plan fails { Invalid } {
+fn link_plan(inputs: Vec<Input>, base: u64, entry: str) -> Plan fails { Invalid } {
     if base > 4294967295 || base%4 != 0 { fail Invalid { why: "expected a word-aligned RV32 base address" } }
-    let plan = collect_inputs(inputs)?
+    let plan = collect_inputs(inputs,entry)?
     let pos = base
     for i in 0..4 {
         pos = place_block(mut plan,i,pos)?
@@ -110,7 +106,7 @@ fn link_plan(inputs: Vec<Input>, base: u64) -> Plan fails { Invalid } {
 }
 
 pub fn link_map(inputs: Vec<Input>, base: u64) -> str fails { Invalid } {
-    let plan = link_plan(inputs,base)?
+    let plan = link_plan(inputs,base,"")?
     let text = ""
     for block in plan.blocks {
         text.push("${hex(block.address)} ${block.name} size ${block.size} align ${block.align}\n")

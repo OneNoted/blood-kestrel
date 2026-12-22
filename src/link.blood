@@ -14,7 +14,7 @@ fn image_bytes(plan: Plan, inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Inv
                 if block_index(h)? != group || h.size == 0 { continue }
                 let dest = payload_offset(plan.blocks[group],unit.starts[j],base)
                 while image.len() < dest { image.push(0) }
-                image.push_bytes(inputs[i].bytes.slice(h.offset,h.offset+h.size))
+                image.push_bytes(inputs[unit.source].bytes.slice(h.offset,h.offset+h.size))
             }
         }
         let block = plan.blocks[group]
@@ -72,6 +72,6 @@ fn link_bytes(plan: Plan, inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Inva
 }
 
 pub fn link_binary(inputs: Vec<Input>, base: u64) -> Vec<u8> fails { Invalid } {
-    let plan = link_plan(inputs,base)?
+    let plan = link_plan(inputs,base,"")?
     link_bytes(plan,inputs,base)?
 }

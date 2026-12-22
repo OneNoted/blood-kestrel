@@ -73,8 +73,8 @@ fn linked_attributes(plan: Plan, inputs: Vec<Input>) -> Part fails { Invalid } {
     for i in 0..plan.units.len() {
         for h in plan.units[i].elf.sections {
             if h.kind != 0x70000003 { continue }
-            try { read_attributes(mut isa,inputs[i].bytes,h)? }
-            catch { Invalid { why } => fail Invalid { why: "${inputs[i].path}: .riscv.attributes: $why" } }
+            try { read_attributes(mut isa,inputs[plan.units[i].source].bytes,h)? }
+            catch { Invalid { why } => fail Invalid { why: "${plan.units[i].path}: .riscv.attributes: $why" } }
         }
     }
     attributes(isa)?

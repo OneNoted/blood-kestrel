@@ -41,3 +41,31 @@ test "archive writing rejects executables before serializing members" {
     let failed = try { let _ = archive([bad])?; false } catch { Invalid { why } => why.contains("relocatable") }
     assert failed
 }
+test "entry selection follows cyclic dependencies and ignores dead definitions" {
+    let start = input_object("start.o",".global start\nstart: call f\nebreak")?
+    let f = input_object("f.o",".global f\nf: c.li a0,13\nc.jr ra\n.data\n.word start")?
+    let unused = input_object("dead.o",".global dead\ndead: call missing")?
+    let a = Input { path: "one.a", bytes: archive([unused,start])? }
+    let b = Input { path: "two.a", bytes: archive([f])? }
+    let bytes = link_executable([b,a],0x1000,"start")?
+    let cpu = boot(bytes)?
+    assert run_until(mut cpu,12).cause == 3 && cpu.regs[10] == 13
+    assert cpu.mem.compact && !inspect(bytes)?.contains("dead")
+}
+
+test "weak undefined references do not select a library member" {
+    let input = input_object("a.o",".weak optional\n.data\n.word optional")?
+    let member = input_object("b.o",".global optional\noptional: ret")?
+    let library = Input { path: "lib.a", bytes: archive([member])? }
+    let bytes = link_binary([library,input],0x2000)?
+    assert bytes.len() == 4 && read32(bytes,0)? == 0
+}
+
+test "explicit objects satisfy references before libraries and first member wins" {
+    let root = input_object("root.o","call f")?
+    let a = input_object("a.o",".global f\nf: li a0,2")?
+    let b = input_object("b.o",".global f\nf: li a0,3")?
+    let library = Input { path: "lib.a", bytes: archive([a,b])? }
+    assert read32(link_binary([root,library],0)?,8)? == encode("addi a0,zero,2")?
+    assert read32(link_binary([root,library,b],0)?,8)? == encode("addi a0,zero,3")?
+}
