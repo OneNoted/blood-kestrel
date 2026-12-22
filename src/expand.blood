@@ -25,7 +25,7 @@ fn source_row(text: str, line: u64) -> SourceRow {
 fn block_end(rows: Vec<SourceRow>, begin: u64, limit: u64, open: str, close: str) -> u64 fails { Invalid } {
     let depth: u64 = 0
     for i in begin+1..limit {
-        if rows[i].op == open { depth += 1 }
+        if rows[i].op == open || (open == ".rept" && repeat_op(rows[i].op)) { depth += 1 }
         if rows[i].op != close { continue }
         if depth == 0 {
             arity(parse_line(rows[i].text)?,0)?
@@ -71,6 +71,7 @@ fn expand_one(mut state: Expansion, rows: Vec<SourceRow>, i: u64, end: u64, dept
     if row.op == ".else" || row.op == ".elseif" || row.op == ".endif" {
         fail Invalid { why: "unexpected ${row.op}" }
     }
+    if row.op == ".irp" || row.op == ".irpc" { return expand_iteration(mut state,rows,i,end,depth)? }
     if row.op == ".rept" {
         let stop = block_end(rows,i,end,".rept",".endr")?
         let count = repeat_count(state.module,row)?

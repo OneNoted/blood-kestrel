@@ -14,7 +14,7 @@ fn append_rows(mut rows: Vec<SourceRow>, text: str, line: u64) {
     if tail != "" { rows.push(source_row(tail,line)) }
 }
 
-fn interpolate(text: str, values: Map<str,str>, id: u64) -> str fails { Invalid } {
+fn interpolate(text: str, values: Map<str,str>, id: u64, nested: bool) -> str fails { Invalid } {
     let out = ""
     let pos: u64 = 0
     let start: u64 = 0
@@ -35,7 +35,7 @@ fn interpolate(text: str, values: Map<str,str>, id: u64) -> str fails { Invalid 
             while pos < text.len() && name_byte(text.byte(pos)) { pos += 1 }
             let name = text[begin..pos]
             if values.lookup(name) is .Some(arg) { out.push(arg) }
-            else if quoted { out.push(text[begin-1..pos]) }
+            else if quoted || nested { out.push(text[begin-1..pos]) }
             else { fail Invalid { why: "unknown macro argument '$name'" } }
         }
         if out.len() > 1048576 { fail Invalid { why: "expanded line exceeds 1 MiB" } }

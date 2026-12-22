@@ -1,0 +1,57 @@
+namespace kestrel
+
+fn repeat_op(name: str) -> bool {
+    name == ".rept" || name == ".irp" || name == ".irpc"
+}
+
+fn iteration_values(line: Line) -> Vec<str> fails { Invalid } {
+    if line.args.len() < 2 { fail Invalid { why: "iteration needs a parameter and values" } }
+    validate_name(line.args[0])?
+    let values: Vec<str> = []
+    if line.name == ".irp" {
+        for i in 1..line.args.len() { values.push(line.args[i].clone()) }
+        return values
+    }
+    arity(line,2)?
+    let chars = line.args[1].clone()
+    if chars.starts_with("\"") {
+        let bytes = string_bytes(chars)?
+        chars = std.text.from_utf8_slice(bytes.view_of()) ?? fail Invalid { why: "invalid character sequence" }
+    }
+    for i in 0..chars.len() {
+        let c = chars.byte(i)
+        if c < 32 || c >= 127 { fail Invalid { why: ".irpc expects printable ASCII" } }
+        values.push(chars[i..i+1])
+    }
+    values
+}
+
+fn instantiate(mut state: Expansion, rows: Vec<SourceRow>, begin: u64, end: u64, values: Map<str,str>) -> Vec<SourceRow> fails { Invalid } {
+    let id = state.invocations
+    state.invocations += 1
+    let body: Vec<SourceRow> = []
+    let nested: u64 = 0
+    for i in begin..end {
+        let line = rows[i]
+        if repeat_op(line.op) { nested += 1 }
+        let text = try { interpolate(line.text,values,id,nested > 0)? }
+                   catch { Invalid { why } => fail Invalid { why: "line ${line.line}: $why" } }
+        if line.op == ".endr" && nested > 0 { nested -= 1 }
+        spend(mut state,text.len())?
+        append_rows(mut body,text,line.line)
+    }
+    body
+}
+
+fn expand_iteration(mut state: Expansion, rows: Vec<SourceRow>, begin: u64, end: u64, depth: u64) -> u64 fails { Invalid } {
+    let stop = block_end(rows,begin,end,".rept",".endr")?
+    let header = parse_line(rows[begin].text)?
+    let values = iteration_values(header)?
+    for value in values {
+        let args = Map.new<str,str>()
+        args.insert(header.args[0],value)
+        let body = instantiate(mut state,rows,begin+1,stop,args)?
+        expand_range(mut state,body,0,body.len(),depth+1)?
+    }
+    stop+1
+}

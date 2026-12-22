@@ -61,3 +61,21 @@ test "macro binding and recursion errors include invocation lines" {
               catch { Invalid { why } => why.contains("nesting") }
     assert bad
 }
+test "list iteration nests inside a macro and character iteration inside a repetition" {
+    let source = ".macro combine base\n.irp inc,1,2,3\n.byte \\base+\\inc\n.endr\n.endm\ncombine 8\n.rept 2\n.irpc d,\"57\"\n.byte \\d\n.endr\n.endr"
+    let bytes = assemble(source)?
+    assert bytes.len() == 7 && bytes[0] == 9 && bytes[2] == 11 && bytes[3] == 5 && bytes[6] == 7
+}
+
+test "nested lists bind their own names and combine outer operands" {
+    let source = ".irp x,10,20\n.irp y,1,2\n.byte \\x+\\y\n.endr\n.endr"
+    let bytes = assemble(source)?
+    assert bytes.len() == 4 && bytes[0] == 11 && bytes[1] == 12 && bytes[2] == 21 && bytes[3] == 22
+}
+
+test "list iteration rejects malformed headers and unbalanced blocks" {
+    for s in [".irp x\n.endr",".irp 9,1,2\n.endr",".irpc x,ab,cd\n.endr",".irp x,1\n.rept 2\n.endr"] {
+        let bad = try { let _ = expand(s)?; false } catch { Invalid { why } => why.contains("line 1") }
+        assert bad
+    }
+}

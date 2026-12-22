@@ -85,14 +85,6 @@ fn bind_parameters(m: Macro, call: Line) -> Map<str,str> fails { Invalid } {
 
 fn invoke(mut state: Expansion, m: Macro, row: SourceRow, depth: u64) fails { Invalid } {
     let values = bind_parameters(m,parse_line(row.text)?)?
-    let id = state.invocations
-    state.invocations += 1
-    let body: Vec<SourceRow> = []
-    for line in m.body {
-        let text = try { interpolate(line.text,values,id)? }
-                   catch { Invalid { why } => fail Invalid { why: "line ${line.line}: $why" } }
-        spend(mut state,text.len())?
-        append_rows(mut body,text,line.line)
-    }
+    let body = instantiate(mut state,m.body,0,m.body.len(),values)?
     expand_range(mut state,body,0,body.len(),depth+1)?
 }
