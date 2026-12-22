@@ -1,0 +1,16 @@
+namespace kestrel
+
+fn relocation_part(s: Section, target: u64, symtab: u64, symbols: Vec<Symbol>) -> Part fails { Invalid } {
+    let rela = Part {
+        name: ".rela${s.name}", kind: 4, flags: 64
+        align: 4, link: symtab, info: target, entry_size: 12
+    }
+    for fix in s.fixups {
+        let index = find_symbol(symbols,fix.target)
+        if index == symbols.len() || index > 16777215 { fail Invalid { why: "missing relocation symbol '${fix.target}'" } }
+        emit32(mut rela.data,fix.offset)
+        emit32(mut rela.data,(index << 8) | fix.kind)
+        emit32(mut rela.data,bits(fix.addend,32))
+    }
+    rela
+}

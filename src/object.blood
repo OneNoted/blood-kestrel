@@ -14,13 +14,16 @@ fn section_part(section: Section) -> Part {
 pub fn object(source: str) -> Vec<u8> fails { Invalid } {
     let m = parse_module(source)?
     let parts: Vec<Part> = []
-    for s in m.sections {
-        if s.fixups.len() != 0 {
-            fail Invalid { why: "relocation records required" }
+    for s in m.sections { parts.push(section_part(s)) }
+    let symbols = collect_symbols(m)?
+    let symtab = parts.len()+1
+    append_symbols(mut parts,symbols)
+    for i in 0..m.sections.len() {
+        let section = m.sections[i]
+        if section.fixups.len() != 0 {
+            parts.push(relocation_part(section,i+1,symtab,symbols)?)
         }
-        parts.push(section_part(s))
     }
-    append_symbols(mut parts,collect_symbols(m)?)
     let elf = elf_header(1,0,0,parts.len())
     finish_elf(mut elf,parts)?
     elf

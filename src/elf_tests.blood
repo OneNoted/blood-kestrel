@@ -28,3 +28,19 @@ test "symbol table separates local and global entries with metadata" {
     assert bytes[entries+60] == 0x20
     assert read16(bytes,entries+62)? == 0
 }
+
+test "RELA records bind symbols and retain signed addends" {
+    let bytes = object(".global start\nstart: call external+4\n.data\n.word start-8")?
+    let reloc = read32(bytes,32)?+7*40
+    assert read32(bytes,reloc+4)? == 4
+    assert read32(bytes,reloc+24)? == 5
+    assert read32(bytes,reloc+28)? == 1
+    let at = read32(bytes,reloc+16)?
+    assert read32(bytes,at)? == 0
+    assert read32(bytes,at+4)? == 0x213
+    assert read32(bytes,at+8)? == 4
+    assert read32(bytes,reloc+68)? == 3
+    let data = read32(bytes,reloc+56)?
+    assert read32(bytes,data+4)? == 0x101
+    assert read32(bytes,data+8)? == 0xfffffff8
+}
