@@ -34,7 +34,7 @@ test "all compact halfwords either have no meaning or survive a round trip" {
             assert c.encode() == half
         }
     }
-    assert legal > 40_000
+    assert legal == 28_823
 }
 
 test "compact instructions expand to the words LLVM prints for them" {

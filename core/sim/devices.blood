@@ -48,6 +48,7 @@ pub struct Bus {
     pub time: u64 = 0
 }
 
+@derive(Copy)
 pub struct SerialOverflow { pub limit: u64 }
 
 pub fn Uart.has_input(u: Uart) -> bool { u.taken < u.received.len() }
@@ -178,6 +179,7 @@ pub fn Bus.write_pwm(mut bus: Bus, offset: u32, value: u32) -> bool {
     true
 }
 
+@derive(Copy)
 priv enum Device { SoftwareInterrupt, Compare { is_high: bool }, Time { is_high: bool }, Uart(u32), Gpio(u32), Pwm(u32) }
 
 priv fn Device.at(address: u32, width: rv.Width) -> Option<Device> {

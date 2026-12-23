@@ -1,7 +1,7 @@
 namespace asm
 
 priv fn refuses(text: str) -> bool {
-    let _ = encode(text) catch { _ => return true }
+    let _ = encode(text) catch { script.Error { .. } => return true }
     false
 }
 
@@ -30,19 +30,18 @@ test "every instruction with a text reads back as itself" {
         let text = rv.disassemble(if half & 3 == 3 { word } else { half }) ?? "nop"
         if text.starts_with(".word") || text == "nop" { return true }
         let expected = if half & 3 == 3 { word } else { half }
-        let again = encode(text) catch { _ => return false }
+        let again = encode(text) catch { script.Error { .. } => return false }
         again == expected
     }
 }
 
 test "every compact instruction reads back as itself" {
+    let wrong = 0u32
     for n in 0..65536 {
-        let half = n.to_u16()
-        if half & 3 == 3 { continue }
-        let .Some(c) = rv.Compact.decode(half) else { continue }
-        if c is .AdjustStack { value: 0 } { continue }
-        assert encode("$c")? == half.to_u32()
+        if n & 3 == 3 { continue }
+        if rv.Compact.decode(n.to_u16()) is .Some(c) && encode("$c")? != n.to_u32() { wrong += 1 }
     }
+    assert wrong == 0
 }
 
 test "operands out of range or shape are refused" {

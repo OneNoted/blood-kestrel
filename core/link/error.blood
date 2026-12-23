@@ -6,9 +6,14 @@ pub enum Error {
     MissingRoot { symbol: str }
     Reserved { symbol: str }
     Entry { symbol: str }
-    Relocation { path: str, place: str, problem: Problem }
+    Relocation { place: Place, problem: Problem }
     Overflow { bank: str, by: u64 }
     Unplaceable { why: str }
+}
+
+pub enum Place {
+    Source { file: str, line: u32 }
+    Section { path: str, name: str, offset: u64 }
 }
 
 pub enum Problem {
@@ -25,9 +30,18 @@ impl std.Show for Error {
             .MissingRoot { symbol } => out.push("missing link root '$symbol'"),
             .Reserved { symbol } => out.push("'$symbol' is reserved for the board but already defined"),
             .Entry { symbol } => out.push("entry '$symbol' is missing, not global or not in executable memory"),
-            .Relocation { path, place, problem } => out.push("$path: $place: $problem"),
+            .Relocation { place, problem } => out.push("$place: $problem"),
             .Overflow { bank, by } => out.push("$bank overflow by $by bytes"),
             .Unplaceable { why } => out.push(why),
+        }
+    }
+}
+
+impl std.Show for Place {
+    fn show(p: Place, mut out: str) {
+        match p {
+            .Source { file, line } => out.push("$file:$line"),
+            .Section { path, name, offset } => out.push("$path: $name+$offset"),
         }
     }
 }

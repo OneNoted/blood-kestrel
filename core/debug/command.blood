@@ -7,6 +7,7 @@ pub struct Place {
     pub offset: i64 = 0
 }
 
+@derive(Copy)
 pub enum Source { Pc, Register(rv.Reg), Csr(u32), Gpio(u32), Pwm(u32) }
 
 pub struct Subject {
@@ -29,11 +30,13 @@ pub enum Expectation {
 
 pub enum StackCommand { Show, Start { bounds: Option<(Place, Place)> }, Finish, Check { limit: u32 } }
 
+@derive(Copy)
 pub enum ProfileCommand { Start, Finish, Reset, Show { count: u32 } }
 
 pub enum Reserved { Show, Nothing, At(Place) }
 
 pub enum Command {
+    Help
     Where
     Backtrace
     Registers { subjects: Vec<Subject> }
@@ -119,9 +122,9 @@ priv fn resume(s: script.Statement, move until: Until, operands: u64) -> Command
 pub fn Command.parse(s: script.Statement) -> Command fails { script.Error } {
     let a = s.operands
     match s.name {
-        "where" | "bt" | "unwatch" | "branches" => {
+        "help" | "where" | "bt" | "unwatch" | "branches" => {
             s.expect(0)?
-            match s.name { "where" => .Where, "bt" => .Backtrace, "unwatch" => .Unwatch, _ => .Branches }
+            match s.name { "help" => .Help, "where" => .Where, "bt" => .Backtrace, "unwatch" => .Unwatch, _ => .Branches }
         },
         "regs" => .Registers { subjects: [Subject.parse(name)? for name in a] },
         "dis" | "bytes" | "words" => {

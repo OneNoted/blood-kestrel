@@ -66,13 +66,13 @@ test "every image survives both formats" {
         let address: u64 = t.pick(0x20000)
         for _ in 0..1 + t.pick(6) {
             let data = [t.draw<u8>() for _ in 0..1 + t.pick(70)]
-            image.add(address.to_u32(), data) catch { _ => return false }
+            image.add(address.to_u32(), data)?
             address += data.len() + t.pick(0x9000)
         }
-        let srec = image.to_motorola() catch { _ => return false }
+        let srec = image.to_motorola()?
         for bytes in [image.to_intel(), srec] {
-            let again = Image.read(bytes) catch { _ => return false }
-            compare(image, again) catch { _ => return false }
+            let again = Image.read(bytes)?
+            compare(image, again)?
         }
         true
     }

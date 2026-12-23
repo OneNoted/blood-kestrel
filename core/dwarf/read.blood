@@ -1,5 +1,6 @@
 namespace dwarf
 
+@derive(Copy)
 pub struct Strings {
     pub line: [u8]
     pub plain: [u8]
@@ -36,6 +37,7 @@ priv struct Column {
     form: u32
 }
 
+@derive(Copy)
 priv enum Step { Continue, Row, EndSequence }
 
 pub fn read_file(file: elf.File) -> SourceMap fails { elf.Error } {

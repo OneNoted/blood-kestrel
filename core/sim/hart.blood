@@ -7,7 +7,6 @@ priv const SOFTWARE_PENDING: u32 = 0x008
 priv const TIMER_PENDING: u32 = 0x080
 priv const EXTERNAL_PENDING: u32 = 0x800
 
-@derive(Copy)
 pub struct Hart {
     pub id: u32 = 0
     pub pc: u32
@@ -39,7 +38,6 @@ pub struct Access {
     pub kind: AccessKind
 }
 
-@derive(Copy)
 pub struct Retired {
     pub instruction: rv.Instruction
     pub raw: u32
@@ -48,7 +46,6 @@ pub struct Retired {
     pub access: Option<Access> = .None
 }
 
-@derive(Copy)
 pub enum Tick { Idle, Trapped { cause: u32, value: u32 }, Retired(Retired) }
 
 pub fn Tick.access(tick: Tick) -> Option<Access> { if tick is .Retired(r) { r.access } else { .None } }
@@ -154,7 +151,7 @@ pub fn Hart.tick(mut hart: Hart, mut bus: Bus) -> Tick fails { Fault } {
         bus.advance()
         return .Idle
     }
-    try { .Retired(hart.step(mut bus)?) } catch {
+    try { hart.step(mut bus)? } catch {
         Fault { cause, value, why } => {
             let handler: Option<u32> = if cause == .Breakpoint { .None } else { hart.vector }
             let vector = handler ?? fail Fault { cause, value, why: why.clone() }

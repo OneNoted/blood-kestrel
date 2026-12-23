@@ -193,7 +193,7 @@ test "the stack meter sees peaks that recover and escapes that do too" {
 test "no debug command makes the session trap" {
     let words = ["step", "next", "finish", "bt", "regs", "dis", "words", "trace", ".", "%sp", "start", "item", "4", "0x80000000", "break", "clear", "watch", "rw", "until", "stack", "on", "check", "profile", "expect", "a0", "stop"]
     verify.property(seed: 77, trials: 1500) { mut t =>
-        let s = kit.session("la sp,item\nloop: addi a0,a0,1\nsw a0,0(sp)\nj loop\n.data\nitem: .word 0,0") catch { _ => return false }
+        let s = kit.session("la sp,item\nloop: addi a0,a0,1\nsw a0,0(sp)\nj loop\n.data\nitem: .word 0,0")?
         for _ in 0..4 {
             let line = words[t.pick(words.len())].clone()
             for i in 0..t.pick(4) { line.push("${if i == 0 { " " } else { "," }}${words[t.pick(words.len())]}") }

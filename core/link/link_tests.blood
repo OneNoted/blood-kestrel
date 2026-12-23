@@ -27,7 +27,7 @@ test "duplicates, overflow and undefined symbols are refused by name" {
 
 test "a problem in code with source lines names the line" {
     let o = kit.debug_object("main", ".globl f\nf: nop\n\nbeqz a0, far")?
-    assert refusal([o], kit.at(0, "f"), Options {}) == "main.o: main.s:4: undefined symbol 'far'"
+    assert refusal([o], kit.at(0, "f"), Options {}) == "main.s:4: undefined symbol 'far'"
 }
 
 test "calls and addresses resolve across objects" {
@@ -138,8 +138,7 @@ test "retained sections and kept symbols survive collection" {
     for name in ["start", "typo"] {
         assert refusal([input.clone()], kit.at(0, "start"), Options { collect: true, keep: [name.clone()] }).contains("missing")
     }
-    let nothing = plan([input], .Base { address: 0, entry: .None }, Options { collect: true }) catch { _ => return }
-    assert nothing.units.is_empty()
+    assert (try plan([input], .Base { address: 0, entry: .None }, Options { collect: true })).is_err()
 }
 
 test "a discarded high part cannot answer for a live one" {

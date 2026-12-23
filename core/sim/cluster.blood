@@ -9,7 +9,6 @@ pub struct Schedule {
     pub seed: u32 = 0
 }
 
-@derive(Copy)
 pub struct Member {
     pub hart: Hart
     pub is_halted: bool = false
@@ -36,9 +35,8 @@ impl std.Show for HartFault {
 }
 
 pub fn Cluster.boot(file: elf.File, count: HartCount) -> Cluster fails { elf.Error } {
-    let m = Machine.boot(file)?
-    let members = [Member { hart: Hart { id: id.to_u32(), ..m.hart } } for id in 0..count]
-    Cluster { bus: move m.bus, members }
+    let members = [Member { hart: Hart { id: id.to_u32(), pc: file.entry } } for id in 0..count]
+    Cluster { bus: Bus { memory: Memory.load(file)? }, members }
 }
 
 pub fn Cluster.is_running(c: Cluster) -> bool { c.members.any { m => !m.is_halted } }

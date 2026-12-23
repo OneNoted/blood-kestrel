@@ -1,7 +1,7 @@
 namespace script
 
 priv fn refuses(expression: str) -> bool {
-    let _ = evaluate(expression) catch { _ => return true }
+    let _ = evaluate(expression) catch { Error { .. } => return true }
     false
 }
 
@@ -44,8 +44,12 @@ test "lines keep their numbers and drop comments" {
 
 test "evaluation never traps on arbitrary text" {
     verify.property(seed: 7, trials: 3000) { mut t =>
+        let symbols = "0123456789abcxX()+-*/%<>&|^~ ."
         let text = ""
-        for _ in 0..t.pick(24) { text.push_byte("0123456789abcxX()+-*/%<>&|^~ .".byte(t.pick(30))) }
+        for _ in 0..t.pick(24) {
+            let at = t.pick(symbols.len())
+            text.push(symbols[at..at + 1])
+        }
         let _ = try evaluate(text)
         true
     }

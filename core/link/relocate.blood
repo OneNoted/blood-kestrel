@@ -83,15 +83,16 @@ priv fn Plan.resolve(plan: Plan, unit: Unit, index: u64) -> u32 fails { Problem 
 }
 
 priv fn Unit.locate_problem(unit: Unit, r: elf.Relocation, move problem: Problem) -> Error {
-    let section = "${unit.file.sections[r.section].name}+${r.offset}"
-    .Relocation { path: unit.path.clone(), place: unit.source_of(r.section, r.offset) ?? section, problem }
+    let name = unit.file.sections[r.section].name.clone()
+    let section: Place = .Section { path: unit.path.clone(), name, offset: r.offset }
+    .Relocation { place: unit.source_of(r.section, r.offset) ?? section, problem }
 }
 
-priv fn Unit.source_of(unit: Unit, section: u64, offset: u64) -> Option<str> {
-    let map = try { unit.read_lines()? } catch { _ => return .None }
+priv fn Unit.source_of(unit: Unit, section: u64, offset: u64) -> Option<Place> {
+    let map = unit.read_lines() ?? return .None
     for row in map.rows {
         if row.section == section && row.start.to_u64() <= offset && offset < row.end.to_u64() {
-            return .Some("${map.paths[row.at.file]}:${row.at.line}")
+            return .Some(.Source { file: map.paths[row.at.file].clone(), line: row.at.line })
         }
     }
     .None

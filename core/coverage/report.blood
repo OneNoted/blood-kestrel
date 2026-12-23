@@ -2,6 +2,7 @@ namespace coverage
 
 priv const MAX_INSTRUCTIONS: u64 = 262_144
 
+@derive(Copy)
 pub enum Error {
     Incomplete
     TooLarge

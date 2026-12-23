@@ -15,7 +15,6 @@ pub struct CallStack {
     pub is_lost: bool = false
 }
 
-@derive(Copy)
 pub struct Event {
     pub number: u64
     pub pc: u32
@@ -121,9 +120,10 @@ priv fn Session.advance(mut s: Session) -> Option<Arrival> {
     s.calls.follow(pc, next, tick)
     if s.stack is .Some(meter) { s.stack = .Some(meter.observe(s.machine.hart.read(rv.SP), pc, tick.access())) }
     if s.history.len() == MAX_HISTORY { let _ = s.history.pop_front() }
-    s.history.push_back(Event { number: s.ticks, pc, next, tick, result: s.result_of(tick) })
     if s.is_profiling { s.profile.count(pc, tick) }
-    if tick.access() is .Some(access) {
+    let transfer = tick.access()
+    s.history.push_back(Event { number: s.ticks, pc, next, result: s.result_of(tick), tick })
+    if transfer is .Some(access) {
         for watch in s.watches {
             if watch.sees(access) { return .Some(Arrival { stop: .Watch, reason: "watch ${describe_access(access)} from ${s.name(pc)}" }) }
         }

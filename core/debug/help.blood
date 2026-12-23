@@ -1,0 +1,29 @@
+namespace debug
+
+pub const HELP: str = """
+where                     the PC, its symbol, retired instructions and time
+regs [NAME,...]           registers, csr.NAME, gpio.NAME or pwm.NAME
+dis PLACE[,COUNT]         instructions
+bytes, words PLACE[,N]    memory
+bt                        active calls and traps
+trace [COUNT]             the last ticks, up to 256
+source [PLACE]            file, line and column
+step [TICKS]              advance, 1 tick by default
+next, finish [TICKS]      step over a call, or run until it returns
+step-line [TICKS]         run to the next source line
+continue [TICKS]          run until something stops it
+until PLACE[,TICKS]       run to an address
+until-pins MASK,VALUE     run until the pins match
+break PLACE               stop there; also break-line FILE,LINE
+clear [PLACE]             remove one or all breakpoints
+watch r|w|rw,PLACE,SIZE   stop at a transfer; unwatch removes all
+send "TEXT"               bytes for the UART
+drive MASK,VALUE          levels for the pins
+expect WHAT,VALUE         check a register, stop, uart, pins, word, half or byte
+profile [on|off|reset|N]  count work and show the busiest addresses
+branches                  taken and not taken
+coverage [misses]         lines and branches that ran
+stack [on|off|check,MAX]  measure the stack
+reservation [PLACE|none]  show or check the reserved word
+PLACE is a symbol, an address, . or %REGISTER, with +N or -N.
+"""

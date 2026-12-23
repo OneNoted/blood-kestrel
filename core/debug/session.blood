@@ -142,6 +142,7 @@ pub fn Session.run_script(mut s: Session, source: str) -> str fails { script.Err
 
 priv fn Session.perform(mut s: Session, command: Command) -> str fails { script.Error } {
     match command {
+        .Help => HELP.trim(),
         .Where => "${s.name(s.machine.hart.pc)} retired=${s.machine.hart.retired} time=${s.machine.bus.time}",
         .Backtrace => s.backtrace(),
         .Registers { subjects } => s.describe_registers(subjects)?,
@@ -201,7 +202,7 @@ priv fn Session.perform(mut s: Session, command: Command) -> str fails { script.
             let report = coverage.measure(s.machine.bus.memory, s.lines, s.profile) catch { e => fail script.bad("$e") }
             report.describe(with_misses).trim()
         },
-        .Stack(command) => s.measure_stack(command)?,
+        .Stack(wanted) => s.measure_stack(wanted)?,
     }
 }
 

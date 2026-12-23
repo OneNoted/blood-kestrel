@@ -19,6 +19,7 @@ priv const ALIASES: [(str, u64, str); 38] = [
     ("rdinstret", 1, "csrrs {0}, instret, zero"), ("rdinstreth", 1, "csrrs {0}, instreth, zero"),
 ]
 
+@derive(Copy)
 priv struct Address {
     base: rv.Reg
     offset: i64

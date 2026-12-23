@@ -28,8 +28,6 @@ pub fn Reg.named(name: str) -> Option<Reg> {
     .None
 }
 
-pub fn Reg.index(r: Reg) -> u64 { r.to_u64() }
-
 pub fn Reg.is_link(r: Reg) -> bool { r == RA || r == T0 }
 
 pub fn Reg.is_compact(r: Reg) -> bool { r >= 8 && r < 16 }

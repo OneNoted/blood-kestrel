@@ -85,7 +85,7 @@ test "any sorted line table survives a round trip" {
         }
         let out: Vec<u8> = []
         let _ = map.write(mut out)
-        let again = read(out, b"") catch { _ => return false }
+        let again = read(out, b"")?
         again.listing() == map.listing()
     }
 }

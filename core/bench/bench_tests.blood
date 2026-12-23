@@ -29,7 +29,7 @@ test "plans that cannot hold are refused with their line" {
     ] {
         let message = try { play("nop\nebreak", "limit 5\nstop ebreak\n$lines")?; "" } catch {
             script.Error { trail, .. } => "$trail",
-            _ => "other",
+            _ => ?,
         }
         assert message.contains("$line")
     }
