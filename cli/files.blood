@@ -1,0 +1,115 @@
+namespace kestrel
+
+pub struct Failure {
+    pub message: str
+    pub status: u8 = 2
+}
+
+pub enum Program { Executable(elf.File), Image(image.Image) }
+
+pub fn refused(move message: str) -> Failure { Failure { message } }
+
+pub fn about(path: str, message: str) -> Failure { Failure { message: "$path: $message" } }
+
+priv fn unreadable(error: std.sys.IoError) -> Failure { Failure { message: "$error", status: 1 } }
+
+pub fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
+    std.sys.Fs.read(path) catch { e => fail unreadable(e) }
+}
+
+priv fn read_filled(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
+    let bytes = read(path)?
+    if bytes.is_empty() { fail about(path, "the file is empty") }
+    bytes
+}
+
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Failure } {
+    std.text.from_utf8(read(path)?) ?? fail about(path, "expected UTF-8 text")
+}
+
+pub fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Failure } {
+    std.sys.Fs.write(path, bytes) catch { e => fail unreadable(e) }
+}
+
+pub fn say(text: str) needs { std.sys.Stdio } fails { Failure } {
+    std.sys.Stdio.write_out(text) catch { e => fail unreadable(e) }
+}
+
+pub fn read_elf(path: str) -> elf.File needs { std.sys.Fs } fails { Failure } {
+    let bytes = read_filled(path)?
+    elf.File.read(bytes) catch { e => fail about(path, "$e") }
+}
+
+pub fn read_image(path: str) -> image.Image needs { std.sys.Fs } fails { Failure } {
+    let bytes = read_filled(path)?
+    image.Image.read(bytes) catch { e => fail about(path, "$e") }
+}
+
+pub fn read_board(path: str) -> board.Board needs { std.sys.Fs } fails { Failure } {
+    let source = read_text(path)?
+    board.Board.parse(source) catch { e => fail about(path, "$e") }
+}
+
+priv fn is_source(path: str) -> bool { path.ends_with(".s") || path.ends_with(".S") || path.ends_with(".asm") }
+
+pub fn read_inputs(paths: Vec<str>) -> Vec<link.Input> needs { std.sys.Fs } fails { Failure } {
+    let inputs: Vec<link.Input> = []
+    for path in paths {
+        if !is_source(path) {
+            inputs.push(link.Input { path: path.clone(), bytes: read_filled(path)? })
+            continue
+        }
+        let source = read_text(path)?
+        let module = asm.assemble(source) catch { e => fail about(path, "$e") }
+        inputs.push(link.Input { path: path.clone(), bytes: module.object(.Some(path.clone())) })
+    }
+    inputs
+}
+
+pub fn read_program(paths: Vec<str>, on: Option<board.Board>) -> Program needs { std.sys.Fs } fails { Failure } {
+    if paths.is_empty() { fail refused("give a program to run") }
+    if paths.len() == 1 && !is_source(paths[0]) {
+        let bytes = read_filled(paths[0])?
+        let text = bytes.view_of().trim_ascii_start()
+        if text.starts_with(b":") || text.starts_with(b"S") { return .Image(read_image(paths[0])?) }
+        if !ar.is_archive(bytes) {
+            let file = elf.File.read(bytes) catch { e => fail about(paths[0], "$e") }
+            if file.kind == .Executable { return .Executable(file) }
+        }
+    }
+    let target: link.Target = match on {
+        .Some(b) => .Board(b.clone()),
+        .None => .Base { address: link.DEFAULT_BASE, entry: .Some(link.DEFAULT_ENTRY) },
+    }
+    let inputs = read_inputs(paths)?
+    let plan = link.plan(inputs, move target, link.Options { debug_lines: true }) catch { e => fail refused("$e") }
+    let bytes = plan.executable() catch { e => fail refused("$e") }
+    .Executable(elf.File.read(bytes) catch { e => fail refused("$e") })
+}
+
+pub fn start(program: Program, power: Power, on: Option<board.Board>) -> sim.Machine needs { std.sys.Fs } fails { Failure } {
+    let machine = match program {
+        .Executable(file) => match on {
+            .Some(b) => sim.Machine.reset(file, b) catch { e => fail refused("$e") },
+            .None => sim.Machine.boot(file) catch { e => fail refused("$e") },
+        },
+        .Image(firmware) => {
+            let .Some(b) = on else { fail refused("an image needs --board, to know where flash and RAM are") }
+            let isa: sim.Isa = match power.isa {
+                .Some(.Rv32im) => .Rv32im,
+                .Some(.Rv32imc) => .Rv32imc,
+                .None => fail refused("an image needs --isa, which the file does not say"),
+            }
+            sim.Machine.boot_image(firmware, b, isa) catch { e => fail refused("$e") }
+        },
+    }
+    if power.serial is .Some(path) {
+        let bytes = read(path)?
+        machine.bus.uart.receive(bytes) catch { e => fail about(path, "more than ${e.limit} bytes of serial input") }
+    }
+    machine
+}
+
+pub fn Power.load_board(power: Power) -> Option<board.Board> needs { std.sys.Fs } fails { Failure } {
+    match power.board { .Some(path) => .Some(read_board(path)?), .None => .None }
+}

@@ -1,0 +1,88 @@
+namespace kestrel
+
+priv const HELLO: str = """
+.global _start
+_start:
+    li t0, 0x10000000
+    li t1, 72
+    sb t1, 0(t0)
+    ebreak
+"""
+
+priv fn ask(line: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl } fails { std.Malformed } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    let status = start_program(line.split(" "))
+    "$status|${std.sys.Stdio.Capture.stdout_text()?}|${std.sys.Stdio.Capture.stderr_text()?}"
+}
+
+test "a source file runs without building anything first" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("hello.s", HELLO)?
+        assert ask("run hello.s")? == "0|H|\nbreakpoint pc=0x8000000c retired=3 a0=0x00000000\n"
+        assert ask("run --ticks 2 hello.s")? == "3||tick limit pc=0x80000008 retired=2 a0=0x00000000\n"
+    }
+}
+
+test "an object, an archive, an executable and an image run alike" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("hello.s", HELLO)?
+        std.sys.write_text("b.board", kit.BOARD)?
+        for step in [
+            "asm hello.s -o hello.o", "ar create hello.a hello.o", "link hello.a -o hello.elf", "link -b b.board hello.o -o flash.elf"
+            "convert -f ihex flash.elf -o flash.hex", "convert -f srec flash.hex -o flash.srec", "compare flash.elf flash.srec",
+        ] { assert ask(step)?.starts_with("0|") }
+        for input in ["hello.o", "hello.a", "hello.elf", "-b b.board flash.elf", "-b b.board --isa rv32im flash.srec"] {
+            assert ask("run $input")?.starts_with("0|H|\nbreakpoint")
+        }
+        assert ask("ar list hello.a")?.contains(" hello.o\n") && ask("ar extract hello.a hello.o -o copy.o")? == "0||"
+        assert std.sys.Fs.read("copy.o")? == std.sys.Fs.read("hello.o")?
+    }
+}
+
+test "problems name the file and leave the output alone" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("bad.s", "nop\nadd x1")?
+        std.sys.write_text("open.s", ".globl _start\n_start: call nowhere")?
+        std.sys.write_text("out.elf", "untouched")?
+        assert ask("asm bad.s -o out.elf")? == "2||kestrel: bad.s: line 2: add expects 3 operands, got 1\n"
+        assert ask("link open.s -o out.elf")? == "2||kestrel: open.s:2: undefined symbol 'nowhere'\n"
+        assert ask("run missing.s")?.starts_with("1||kestrel: missing.s")
+        assert std.sys.Fs.read_text("out.elf")? == "untouched"
+        for line in ["", "bogus", "run", "link bad.s", "asm bad.s", "decode zero", "run --harts 9 open.s", "convert -f elf a -o b"] {
+            assert !ask(line)?.starts_with("0|")
+        }
+    }
+}
+
+test "single instructions go both ways" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert ask("encode addi a0, zero, -1")? == "0|0xfff00513\n|" && ask("decode 0xfff00513")? == "0|addi x10, x0, -1\n|"
+        assert ask("decode 0xffffffff")? == "2||kestrel: 0xffffffff is not an instruction\n"
+    }
+}
+
+test "the debugger talks to a script and to a person" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("hello.s", HELLO)?
+        std.sys.write_text("ok.dbg", "step 2\nexpect t1,72")?
+        std.sys.write_text("bad.dbg", "step\nexpect t1,72")?
+        assert ask("debug hello.s ok.dbg")?.contains("ok t1")
+        assert ask("debug hello.s bad.dbg")? == "2||kestrel: bad.dbg: line 2: t1: expected 0x00000048, got 0x00000000\n"
+        std.sys.Stdio.Capture.feed_text("step\nnonsense\nregs t0\nquit\nstep\n")
+        let talk = ask("debug hello.s")?
+        assert talk.contains("step at 0x80000004") && talk.contains("error: unknown debug command 'nonsense'") && talk.contains("t0=0x10000000")
+    }
+}
+
+test "bench plans write waves and coverage only when they pass" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("hello.s", HELLO)?
+        std.sys.write_text("ok.bench", "limit 9\nstop ebreak\nuart \"H\"")?
+        std.sys.write_text("bad.bench", "limit 9\nstop ebreak\nuart \"X\"")?
+        assert ask("bench hello.s ok.bench --vcd w.vcd --lcov c.info")?.contains("hello.s lines=3/3 edges=0/0 retired=3")
+        assert std.sys.Fs.read_text("w.vcd")?.contains("$$dumpvars") && std.sys.Fs.read_text("c.info")?.contains("SF:hello.s")
+        std.sys.write_text("c.info", "old")?
+        assert ask("bench hello.s ok.bench bad.bench --lcov c.info")?.starts_with("2|") && std.sys.Fs.read_text("c.info")? == "old"
+    }
+}

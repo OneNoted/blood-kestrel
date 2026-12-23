@@ -1,118 +1,67 @@
-[tools]
-python = "3.14.7"
-rust = "1.96.1"
-
-[tools."cargo:AfkaraLP/transfusion"]
-version = "rev:543fb88ec255ab785ac9098b5693c81f5394a580"
-locked = true
-install_env = { TRANSFUSION_RUNTIME = "0", CARGO_BUILD_JOBS = "2", CARGO_NET_GIT_FETCH_WITH_CLI = "true" }
+[vars]
+clang = "clang --target=riscv32 -mabi=ilp32 -mno-relax -ffreestanding -Os -g -fdebug-compilation-dir=."
 
 [tasks.check]
-run = "transfusion check"
+description = "Type check every package"
+run = "blood check"
+
+[tasks.lint]
+description = "Lint the code of this repository"
+run = "blood lint cli core web"
 
 [tasks.test]
-depends = ["check"]
-run = "transfusion test"
+description = "Run all tests"
+run = "blood test"
 
-[tasks.run]
-run = "transfusion run --"
+[tasks.build]
+description = "Build the program into build/kestrel"
+run = ["mkdir -p build", "blood build -o build/kestrel"]
+
+[tasks.wasm]
+description = "Build the browser library into build/kestrel.wasm"
+run = [
+  "mkdir -p build",
+  "blood build kestrel.web --target wasm32-unknown-unknown --emit cdylib --opt z -o build/kestrel.wasm",
+]
 
 [tasks.oracle]
-run = "python tools/oracle.py"
-
-[tasks.layout]
-run = "python tools/layout.py"
-
-[tasks.objects]
-run = "python tools/objects.py"
-
-[tasks.linker]
-run = "python tools/linker.py"
+description = "Compare with LLVM, LLD and GNU objcopy"
+depends = ["build"]
+run = "python3 -I tests/oracle/llvm.py"
 
 [tasks.hello]
-run = "python tools/hello.py"
-
-[tasks.simulator]
-run = "python tools/simulator.py"
-
-[tasks.interrupts]
-run = "python tools/interrupts.py"
-
-[tasks.pulse]
-run = """
-mkdir -p build
-transfusion run -- obj examples/pulse/main.s build/pulse.o
-transfusion run -- link 0x80000000 _start build/pulse.elf build/pulse.o
-transfusion run -- run build/pulse.elf 800 examples/pulse/message.bin
-"""
-
-[tasks.compressed]
-run = "python tools/compressed.py"
-
-[tasks.debug]
-run = "python tools/debug.py"
-
-[tasks.board]
-run = "python tools/board.py"
+description = "Run C that calls assembly (needs clang)"
+depends = ["build"]
+run = [
+  "{{vars.clang}} -march=rv32im -c examples/hello/main.c -o build/main.o",
+  "build/kestrel link -g -o build/hello.elf examples/hello/start.s build/main.o",
+  "build/kestrel run build/hello.elf",
+]
 
 [tasks.alerts]
-run = """
-mkdir -p build
-transfusion run -- obj examples/board/boot.s build/boot.o
-clang --target=riscv32 -march=rv32im -mabi=ilp32 -mno-relax -ffreestanding -Os -c examples/board/main.c -o build/alerts.o
-transfusion run -- flash examples/board/sparrow.board build/alerts.elf build/boot.o build/alerts.o
-transfusion run -- reset examples/board/sparrow.board build/alerts.elf
-"""
-
-[tasks.images]
-run = "python tools/images.py"
-
-[tasks.beacon]
-run = """
-mkdir -p build
-transfusion run -- obj examples/beacon/beacon.s build/beacon.o
-transfusion run -- link 0x80000000 _start build/beacon.elf build/beacon.o
-transfusion run -- bench build/beacon.elf examples/beacon/button.bench build/beacon.vcd
-"""
-
-[tasks.waves]
-run = "python tools/waves.py"
-
-[tasks.expressions]
-run = "python tools/expressions.py"
-
-[tasks.archives]
-run = "python tools/archives.py"
-
-[tasks.collect]
-run = "python tools/collect.py"
-
-[tasks.macros]
-run = "python tools/macros.py"
-
-[tasks.lines]
-run = "python tools/lines.py"
-
-[tasks.link-lines]
-run = "python tools/link_lines.py"
-
-[tasks.gallery]
-run = "python tools/gallery.py"
-
-[tasks.coverage]
-run = "python tools/coverage.py"
-
-[tasks.atomics]
-run = "python tools/atomics.py"
+description = "Cold start a C sensor program from flash (needs clang)"
+depends = ["build"]
+run = [
+  "{{vars.clang}} -march=rv32im -c examples/board/main.c -o build/alerts.o",
+  "build/kestrel link -g -b examples/board/sparrow.board -o build/alerts.elf examples/board/boot.s build/alerts.o",
+  "build/kestrel run -b examples/board/sparrow.board build/alerts.elf",
+]
 
 [tasks.tickets]
-run = """
-mkdir -p build/tickets
-transfusion run -- obj examples/tickets/start.s build/tickets/start.o
-clang --target=riscv32 -march=rv32imac -mabi=ilp32 -mno-relax -Os -ffreestanding -c examples/tickets/worker.c -o build/tickets/worker.o
-transfusion run -- link 0x80000000 _start build/tickets/firmware.elf build/tickets/start.o build/tickets/worker.o
-transfusion run -- cluster build/tickets/firmware.elf 4 10000
-"""
+description = "Let four harts claim tickets on shared memory (needs clang)"
+depends = ["build"]
+run = [
+  "{{vars.clang}} -march=rv32imac -c examples/tickets/worker.c -o build/worker.o",
+  "build/kestrel run --harts 4 examples/tickets/start.s build/worker.o",
+]
 
-[tasks.alignment]
-run = "python tools/alignment.py"
+[tasks.gallery]
+description = "Debug, bench and cover a motor controller (needs clang)"
+depends = ["build"]
+run = [
+  "{{vars.clang}} -march=rv32imc_zicsr -ffunction-sections -c examples/gallery/panel.c -o build/panel.o",
+  "build/kestrel link -g --gc-sections -b examples/board/sparrow.board -o build/gallery.elf examples/board/boot.s examples/gallery/listen.s build/panel.o",
+  "build/kestrel debug -b examples/board/sparrow.board build/gallery.elf examples/gallery/demo.dbg",
+  "build/kestrel bench -b examples/board/sparrow.board build/gallery.elf examples/gallery/spin.bench --vcd build/spin.vcd",
+  "build/kestrel bench -b examples/board/sparrow.board build/gallery.elf examples/gallery/spin.bench examples/gallery/lock.bench --lcov build/gallery.info --misses",
+]

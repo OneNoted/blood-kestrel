@@ -1,0 +1,200 @@
+namespace kestrel
+
+@derive(Copy)
+pub struct Number { pub value: u32 }
+
+impl cli.Value for Number {
+    fn kind() -> cli.Kind { .One }
+    fn read(move texts: Vec<str>) -> Self fails { cli.ValueError } {
+        let text = texts[texts.len() - 1].clone()
+        Number { value: script.number(text) catch { _ => fail cli.ValueError { text, expected: "a 32-bit number such as 0x80000000" } } }
+    }
+    fn choices() -> Vec<str> { [] }
+}
+
+@derive(Copy, Eq, cli.Value)
+pub enum Isa { Rv32im, Rv32imc }
+
+@derive(Copy, Eq, cli.Value)
+pub enum Format { Ihex, Srec, Bin }
+
+@derive(cli.Command)
+pub struct Power {
+    @cli.Command(short: "b", value_name: "FILE", help: "Cold start on this board: code in flash, RAM filled with 0xa5")
+    board: Option<str>
+    @cli.Command(value_name: "ISA", help: "Instruction set of an Intel HEX or S-record image")
+    isa: Option<Isa>
+    @cli.Command(short: "s", value_name: "FILE", help: "Bytes that arrive on the UART")
+    serial: Option<str>
+}
+
+@derive(cli.Command, Copy)
+pub struct ScheduleOptions {
+    @cli.Command(default: "1", value_name: "TICKS", help: "Longest turn of a hart, up to 10000 ticks")
+    quantum: Number
+    @cli.Command(default: "0", value_name: "N", help: "Shuffle the turns from this seed, 0 for a fixed order")
+    seed: Number
+}
+
+@derive(cli.Command)
+pub struct Layout {
+    @cli.Command(default: "0x80000000", value_name: "ADDRESS", help: "Address of the first byte")
+    base: Number
+    @cli.Command(short: "e", value_name: "SYMBOL", help: "Where execution starts [default: _start]")
+    entry: Option<str>
+    @cli.Command(short: "b", value_name: "FILE", conflicts: "entry", help: "Split into flash and RAM as this board file says")
+    board: Option<str>
+    @cli.Command(help: "Leave out sections that nothing reaches")
+    gc_sections: bool
+    @cli.Command(short: "k", value_name: "SYMBOL", help: "Keep this symbol and pull it from archives")
+    keep: Vec<str>
+    @cli.Command(short: "g", help: "Write source lines for the debugger and coverage")
+    debug_lines: bool
+    @cli.Command(help: "Write the bare bytes instead of ELF")
+    flat: bool
+}
+
+@derive(cli.Command)
+pub enum ArCommand {
+    @cli.Command(help: "Put objects into a new archive")
+    Create {
+        @cli.Command(positional: true, value_name: "ARCHIVE")
+        archive: str
+        @cli.Command(positional: true, value_name: "OBJECT")
+        objects: Vec<str>
+    }
+    @cli.Command(help: "List the members and their sizes")
+    List {
+        @cli.Command(positional: true, value_name: "ARCHIVE")
+        archive: str
+    }
+    @cli.Command(help: "Copy one member out")
+    Extract {
+        @cli.Command(positional: true, value_name: "ARCHIVE")
+        archive: str
+        @cli.Command(positional: true, value_name: "MEMBER")
+        member: str
+        @cli.Command(short: "o", value_name: "FILE", help: "Where to write it")
+        output: str
+    }
+}
+
+@derive(cli.Command)
+@cli.Command(
+    about: "Assemble, link, run and debug small RISC-V firmware"
+    after_help: "INPUT is assembly (.s), an ELF object, archive or executable, Intel HEX or S-records.\nStatus: 0 done, 1 file error, 2 refused, 3 stopped before ebreak."
+)
+pub enum Command {
+    @cli.Command(help: "Run a program until ebreak; its serial output is stdout")
+    Run {
+        @cli.Command(positional: true, value_name: "INPUT")
+        inputs: Vec<str>
+        power: Power
+        @cli.Command(short: "t", default: "1000000", value_name: "N", help: "Stop after this many ticks")
+        ticks: Number
+        @cli.Command(value_name: "N", help: "Run 1 to 8 harts on shared memory")
+        harts: Option<Number>
+        schedule: ScheduleOptions
+    }
+    @cli.Command(help: "Debug a program with a script, or line by line from stdin")
+    Debug {
+        @cli.Command(positional: true, value_name: "INPUT")
+        input: str
+        @cli.Command(positional: true, value_name: "SCRIPT")
+        script: Option<str>
+        power: Power
+    }
+    @cli.Command(help: "Run bench plans: timed pins and serial, waveforms and coverage")
+    Bench {
+        @cli.Command(positional: true, value_name: "INPUT")
+        input: str
+        @cli.Command(positional: true, value_name: "PLAN")
+        plans: Vec<str>
+        power: Power
+        @cli.Command(value_name: "FILE", help: "Write the waveform of one plan")
+        vcd: Option<str>
+        @cli.Command(value_name: "FILE", help: "Write the line and branch coverage of all plans")
+        lcov: Option<str>
+        @cli.Command(help: "With --lcov, list the lines and branches that were missed")
+        misses: bool
+    }
+    @cli.Command(help: "Assemble a source file into an ELF object")
+    Asm {
+        @cli.Command(positional: true, value_name: "SOURCE")
+        input: str
+        @cli.Command(short: "o", value_name: "FILE", help: "Where to write the object")
+        output: str
+        @cli.Command(short: "g", help: "Write source lines for the debugger and coverage")
+        debug_lines: bool
+    }
+    @cli.Command(help: "Print the source with macros, repeats and conditions expanded")
+    Expand {
+        @cli.Command(positional: true, value_name: "SOURCE")
+        input: str
+    }
+    @cli.Command(help: "Link sources, objects and archives into an executable")
+    Link {
+        @cli.Command(positional: true, value_name: "INPUT")
+        inputs: Vec<str>
+        @cli.Command(short: "o", value_name: "FILE", help: "Where to write the result")
+        output: Option<str>
+        layout: Layout
+        @cli.Command(help: "Print where everything went, and why")
+        map: bool
+    }
+    @cli.Command(help: "Create, list and unpack static libraries")
+    Ar { command: ArCommand }
+    @cli.Command(help: "Show sections, symbols and relocations of an ELF file")
+    Inspect {
+        @cli.Command(positional: true, value_name: "ELF")
+        input: str
+    }
+    @cli.Command(help: "Show the memory an executable asks for")
+    Segments {
+        @cli.Command(positional: true, value_name: "ELF")
+        input: str
+    }
+    @cli.Command(help: "Show which addresses belong to which source line")
+    Lines {
+        @cli.Command(positional: true, value_name: "ELF")
+        input: str
+    }
+    @cli.Command(help: "Disassemble the code of an ELF file, or bare instruction bytes")
+    Dis {
+        @cli.Command(positional: true, value_name: "INPUT")
+        input: str
+    }
+    @cli.Command(help: "Print the word of one instruction: encode 'lw a0, 4(sp)'")
+    Encode {
+        @cli.Command(positional: true, value_name: "INSTRUCTION", trailing_var_arg: true, allow_hyphen_values: true)
+        instruction: Vec<str>
+    }
+    @cli.Command(help: "Print the instruction of one word: decode 0xfff00513")
+    Decode {
+        @cli.Command(positional: true, value_name: "WORD")
+        word: Number
+    }
+    @cli.Command(help: "Show the address ranges of a programmer image or executable")
+    Image {
+        @cli.Command(positional: true, value_name: "INPUT")
+        input: str
+    }
+    @cli.Command(help: "Convert between ELF, Intel HEX, S-records and bare bytes")
+    Convert {
+        @cli.Command(positional: true, value_name: "INPUT")
+        input: str
+        @cli.Command(short: "o", value_name: "FILE", help: "Where to write the result")
+        output: str
+        @cli.Command(short: "f", value_name: "FORMAT", help: "Format of the result")
+        format: Format
+        @cli.Command(default: "255", value_name: "BYTE", help: "Byte for the gaps of a bare image")
+        fill: u8
+    }
+    @cli.Command(help: "Check that two images program the same bytes and entry")
+    Compare {
+        @cli.Command(positional: true, value_name: "EXPECTED")
+        expected: str
+        @cli.Command(positional: true, value_name: "ACTUAL")
+        actual: str
+    }
+}

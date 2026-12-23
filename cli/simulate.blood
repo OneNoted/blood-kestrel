@@ -1,0 +1,97 @@
+namespace kestrel
+
+priv const PROMPT: str = "(kestrel) "
+
+pub fn simulate(
+    paths: Vec<str>, power: Power, ticks: Number, harts: Option<Number>, schedule: ScheduleOptions,
+) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let on = power.load_board()?
+    let program = read_program(paths, on)?
+    if harts is .Some(count) { return run_cluster(program, power, ticks, count, schedule)? }
+    let machine = start(program, power, on)?
+    let stop = machine.run(ticks.value.to_u64())
+    send(machine.bus.uart.sent, machine.report(stop))?
+    if stop is .Breakpoint { 0 } else { TICK_LIMIT_STATUS }
+}
+
+priv fn send(serial: [u8], report: str) needs { std.sys.Stdio } fails { Failure } {
+    std.sys.Stdio.write_out(serial) catch { e => fail refused("$e") }
+    let is_open = !serial.is_empty() && serial[serial.len() - 1] != '\n'
+    std.sys.Stdio.eprintln(if is_open { "\n$report" } else { report })
+}
+
+priv fn run_cluster(
+    program: Program, power: Power, ticks: Number, count: Number, options: ScheduleOptions,
+) -> u8 needs { std.sys.Stdio } fails { Failure } {
+    let .Executable(file) = program else { fail refused("--harts needs an ELF executable") }
+    if power.board is .Some(_) || power.serial is .Some(_) { fail refused("--harts goes without --board and --serial") }
+    let harts = sim.HartCount.check(count.value.to_u64()) ?? fail refused("--harts takes 1 to 8")
+    let quantum = sim.Quantum.check(options.quantum.value) ?? fail refused("--quantum takes 1 to 10000")
+    let schedule = sim.Schedule { quantum, seed: options.seed.value }
+    let cluster = sim.Cluster.boot(file, harts) catch { e => fail refused("$e") }
+    let is_done = cluster.run(ticks.value.to_u64(), schedule) catch { e => fail refused("$e") }
+    send(cluster.bus.uart.sent, cluster.report(schedule))?
+    if is_done { 0 } else { TICK_LIMIT_STATUS }
+}
+
+pub fn debug(path: str, script: Option<str>, power: Power) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let on = power.load_board()?
+    let program = read_program([path.clone()], on)?
+    let machine = start(program, power, on)?
+    let .Executable(file) = program else { fail refused("debugging needs an ELF file, for its symbols") }
+    let session = debug.Session.new(move machine, file)
+    if script is .Some(name) {
+        let commands = read_text(name)?
+        return say(session.run_script(commands) catch { e => fail about(name, "$e") })?
+    }
+    converse(mut session)?
+}
+
+priv fn converse(mut session: debug.Session) needs { std.sys.Stdio } fails { Failure } {
+    let is_person = std.sys.Stdio.is_tty(0)
+    let pending = std.bytes.Bytes.new()
+    loop {
+        if is_person { say(PROMPT)? }
+        let end = pending.view_of().find_byte(0, pending.len(), '\n')
+        while end == pending.len() {
+            let count = std.sys.Stdio.read_in(mut pending) catch { e => fail refused("$e") }
+            if count == 0 { return }
+            end = pending.view_of().find_byte(0, pending.len(), '\n')
+        }
+        let line = std.text.from_utf8_lossy(pending.view_range(0, end))
+        pending.consume(end + 1)
+        if line.trim() is "quit" | "exit" { return }
+        let answer = session.execute(line) catch { e => "error: $e" }
+        if answer != "" { say("$answer\n")? }
+    }
+}
+
+pub fn bench(
+    path: str, plans: Vec<str>, power: Power, vcd: Option<str>, lcov: Option<str>, misses: bool,
+) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    if plans.is_empty() { fail refused("give a bench plan") }
+    if vcd is .Some(_) && plans.len() != 1 { fail refused("--vcd takes one plan") }
+    let on = power.load_board()?
+    let program = read_program([path.clone()], on)?
+    let initial = start(program, power, on)?
+    let profile = coverage.Profile.new()
+    for name in plans {
+        let source = read_text(name)?
+        let plan = bench.Plan.parse(source) catch { e => fail about(name, "$e") }
+        let machine = initial.clone()
+        let wave = bench.Wave.new(plan.period)
+        let summary = plan.run(
+            mut machine,
+            { m, tick => if vcd is .Some(_) { wave.sample(m, tick)? } },
+            { pc, tick => if lcov is .Some(_) { profile.count(pc, tick) } },
+        ) catch { e => fail about(name, "$e") }
+        if vcd is .Some(output) { write(output, std.bytes.of_str(wave.finish(summary.ticks)))? }
+        send(machine.bus.uart.sent, "$name: $summary")?
+    }
+    let .Some(output) = lcov else { return }
+    let .Executable(file) = program else { fail refused("coverage needs an ELF file, for its source lines") }
+    let lines = debug.source_map(file, initial.bus.memory) catch { e => fail about(path, "$e") }
+    let report = coverage.measure(initial.bus.memory, lines, profile) catch { e => fail about(path, "$e") }
+    write(output, std.bytes.of_str(report.lcov()))?
+    say(report.describe(misses))?
+}

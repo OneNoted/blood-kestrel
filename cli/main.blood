@@ -1,0 +1,71 @@
+namespace kestrel
+
+pub const VERSION: str = "0.20.0"
+
+priv const TICK_LIMIT_STATUS: u8 = 3
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } { start_program(std.os.args()) }
+
+pub fn start_program(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let command = cli.parse_versioned<Command>("kestrel", "kestrel $VERSION", args) catch { usage => return cli.report(usage) }
+    command.run() catch {
+        Failure { message, status } => {
+            std.sys.Stdio.eprintln("kestrel: $message")
+            status
+        },
+    }
+}
+
+pub fn Command.run(command: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    match command {
+        .Run { inputs, power, ticks, harts, schedule } => return simulate(inputs, power, ticks, harts, schedule)?,
+        .Debug { input, script, power } => debug(input, script, power)?,
+        .Bench { input, plans, power, vcd, lcov, misses } => bench(input, plans, power, vcd, lcov, misses)?,
+        .Asm { input, output, debug_lines } => assemble(input, output, debug_lines)?,
+        .Expand { input } => {
+            let source = read_text(input)?
+            say(asm.expand(source) catch { e => fail about(input, "$e") })?
+        },
+        .Link { inputs, output, layout, map } => link_files(inputs, output, layout, map)?,
+        .Ar { command: task } => archive(task)?,
+        .Inspect { input } => say(read_elf(input)?.inspect())?,
+        .Segments { input } => {
+            let file = read_elf(input)?
+            let segments = file.segments() catch { e => fail about(input, "$e") }
+            say(elf.describe_segments(file.entry, segments))?
+        },
+        .Lines { input } => {
+            let file = read_elf(input)?
+            let map = dwarf.read_file(file) catch { e => fail about(input, "$e") }
+            if map.is_empty() { fail about(input, "no source lines") }
+            say(map.listing())?
+        },
+        .Dis { input } => disassemble(input)?,
+        .Encode { instruction } => {
+            if instruction.is_empty() { fail refused("give an instruction, such as addi a0, zero, 1") }
+            let word = asm.encode(std.text.join(instruction, " ")) catch { e => fail refused("$e") }
+            say("${rv.hex(word)}\n")?
+        },
+        .Decode { word } => {
+            let value: u32 = word.value
+            say("${rv.disassemble(value) ?? fail refused("${rv.hex(value)} is not an instruction")}\n")?
+        },
+        .Image { input } => say(read_image(input)?.describe())?,
+        .Convert { input, output, format, fill } => {
+            let image = read_image(input)?
+            let bytes = match format {
+                .Ihex => image.to_intel(),
+                .Srec => image.to_motorola() catch { e => fail about(input, "$e") },
+                .Bin => image.flatten(image.ranges[0].address, fill) catch { e => fail about(input, "$e") },
+            }
+            write(output, bytes)?
+        },
+        .Compare { expected, actual } => {
+            let left = read_image(expected)?
+            let right = read_image(actual)?
+            image.compare(left, right) catch { e => fail about(actual, "$e") }
+            say("matched ${left.size()} bytes in ${left.ranges.len()} ranges, entry ${image.entry_name(left.entry)}\n")?
+        },
+    }
+    0
+}

@@ -1,0 +1,81 @@
+namespace kestrel
+
+pub fn assemble(input: str, output: str, debug_lines: bool) needs { std.sys.Fs } fails { Failure } {
+    let source = read_text(input)?
+    let module = asm.assemble(source) catch { e => fail about(input, "$e") }
+    write(output, module.object(if debug_lines { .Some(input.clone()) } else { .None }))?
+}
+
+pub fn link_files(
+    paths: Vec<str>, output: Option<str>, layout: Layout, map: bool,
+) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    if paths.is_empty() { fail refused("nothing to link") }
+    if output is .None && !map { fail refused("give -o FILE, --map or both") }
+    let target: link.Target = match layout.board {
+        .Some(path) => .Board(read_board(path)?),
+        .None => {
+            let entry = if layout.flat { layout.entry.clone() } else { Option.Some(layout.entry.clone() ?? link.DEFAULT_ENTRY) }
+            .Base { address: layout.base.value, entry }
+        },
+    }
+    let options = link.Options { collect: layout.gc_sections, debug_lines: layout.debug_lines, keep: layout.keep.clone() }
+    let inputs = read_inputs(paths)?
+    let plan = link.plan(inputs, move target, options) catch { e => fail refused("$e") }
+    let bytes = if layout.flat { plan.image() catch { e => fail refused("$e") } } else { plan.executable() catch { e => fail refused("$e") } }
+    if output is .Some(path) { write(path, bytes)? }
+    if map { say(plan.map() catch { e => fail refused("$e") })? }
+}
+
+pub fn archive(command: ArCommand) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    match command {
+        .Create { archive, objects } => {
+            if objects.is_empty() { fail refused("give the objects to archive") }
+            let entries: Vec<ar.Entry> = []
+            for path in objects {
+                let bytes = read(path)?
+                let unit = link.Unit.read(path, bytes) catch { e => fail about(path, "$e") }
+                let exports = [symbol.name.clone() for symbol in unit.file.symbols if symbol.is_exported()]
+                entries.push(ar.Entry { name: path.clone(), bytes: move unit.file.bytes, exports })
+            }
+            write(archive, ar.write(entries) catch { e => fail about(archive, "$e") })?
+        },
+        .List { archive } => {
+            let bytes = read(archive)?
+            let members = ar.members(bytes) catch { e => fail about(archive, "$e") }
+            for member in members { say("${member.size} ${member.name}\n")? }
+        },
+        .Extract { archive, member, output } => {
+            let bytes = read(archive)?
+            let members = ar.members(bytes) catch { e => fail about(archive, "$e") }
+            let index = ar.find(members, member) catch { e => fail about(archive, "$e") }
+            write(output, members[index].contents(bytes).to_vec())?
+        },
+    }
+}
+
+pub fn disassemble(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let bytes = read(path)?
+    if !elf.is_elf(bytes) { return say(listing(path, bytes, 0)?)? }
+    let file = elf.File.read(bytes) catch { e => fail about(path, "$e") }
+    for section in file.sections {
+        if section.kind != .Progbits || !section.has(elf.EXECUTE) || section.size == 0 { continue }
+        say("${section.name}\n${listing(path, file.contents(section), section.address)?}")?
+    }
+}
+
+priv fn listing(path: str, code: [u8], base: u32) -> str fails { Failure } {
+    let out = std.text.Builder.new()
+    let is_bare = base == 0
+    let at: u64 = 0
+    while at < code.len() {
+        if code.len() - at < 2 || (code[at] & 3 == 3 && code.len() - at < 4) { fail about(path, "truncated instruction at byte $at") }
+        let size: u64 = if code[at] & 3 == 3 { 4 } else { 2 }
+        let word = if size == 4 { std.bytes.load_u32_le(code, at) } else { std.bytes.load_u16_le(code, at).to_u32() }
+        let known = rv.disassemble(word)
+        if known is .None && is_bare { fail about(path, "byte $at: ${rv.hex(word)} is not an instruction") }
+        let text = known ?? "${if size == 4 { ".word" } else { ".half" }} ${rv.hex(word)}"
+        out.push_line(if is_bare { text } else { "${rv.hex(base + at.to_u32())}  $text" })
+        at += size
+    }
+    out.finish()
+}
