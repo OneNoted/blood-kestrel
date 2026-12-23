@@ -1,7 +1,8 @@
 namespace kestrel.web
 
-pub const MAX_TICKS: u32 = 1_000_000
+priv const MAX_TICKS: u32 = 100_000
 priv const MAX_ROWS: u64 = 20_000
+priv const MAX_MEMORY: u64 = 1_048_576
 
 @derive(std.Json)
 pub struct Problem {
@@ -20,73 +21,56 @@ pub struct Row {
 }
 
 @derive(std.Json)
+pub struct Section {
+    pub name: str
+    pub address: u32
+    pub size: u64
+}
+
+@derive(std.Json)
 pub struct Program {
     pub entry: u32
     pub bytes: u64
     pub architecture: str
+    pub sections: Vec<Section>
     pub rows: Vec<Row>
-    pub map: str
+}
+
+@derive(std.Json, Copy, Eq)
+pub enum Stop { Ticks, Instructions, Line, Ebreak, Fault }
+
+@derive(std.Json, Copy)
+pub struct Touch {
+    pub address: u32
+    pub size: u32
+    pub is_write: bool
 }
 
 @derive(std.Json)
-pub struct State {
-    pub stop: str
+pub struct Frame {
+    pub stop: Stop
     pub reason: str
-    pub line: Option<u32>
-    pub pc: u32
     pub ticks: u32
+    pub pc: u32
     pub retired: u64
     pub registers: Vec<u32>
     pub serial: Vec<u8>
     pub pins: u32
+    pub outputs: u32
+    pub edges: Vec<u32>
+    pub touch: Option<Touch>
     pub is_waiting: bool
 }
 
-@derive(std.Json)
-pub struct Reply {
-    pub command: str
-    pub answer: str
-    pub is_refused: bool
-}
-
-@derive(std.Json)
-pub struct Session {
-    pub replies: Vec<Reply>
-    pub state: State
-}
-
-@derive(std.Json)
-pub struct Trace {
-    pub summary: str
-    pub vcd: str
-    pub state: State
-}
-
-priv struct Build {
-    file: elf.File
-    map: str
-    architecture: str
+@derive(Copy)
+pub struct Budget {
+    pub ticks: u32
+    pub instructions: u32
 }
 
 priv fn spoken(message: str) -> Problem { Problem { line: .None, message: message.clone() } }
 
 priv fn located(e: script.Error) -> Problem { Problem { line: e.trail.get_cloned(0), message: e.message.clone() } }
-
-priv fn text(bytes: [u8]) -> str fails { Problem } {
-    std.text.from_utf8_slice(bytes) ?? fail spoken("the text is not UTF-8")
-}
-
-priv fn build(source: [u8]) -> Build fails { Problem } {
-    let written = text(source)?
-    let module = asm.assemble(written) catch { e => fail located(e) }
-    let inputs: Vec<link.Input> = [link.Input { path: "main.s", bytes: module.object(.Some("main.s")) }]
-    let target: link.Target = .Base { address: link.DEFAULT_BASE, entry: .Some(link.DEFAULT_ENTRY) }
-    let plan = link.plan(inputs, move target, link.Options { debug_lines: true }) catch { e => fail spoken("$e") }
-    let bytes = plan.executable() catch { e => fail refused(e) }
-    let map = plan.map() catch { e => fail refused(e) }
-    let file = elf.File.read(bytes) catch { e => fail spoken("$e") }
-    Build { file, map, architecture: module.extensions.architecture() }
-}
 
 priv fn refused(e: link.Error) -> Problem {
     match e {
@@ -95,83 +79,106 @@ priv fn refused(e: link.Error) -> Problem {
     }
 }
 
-priv fn open(b: Build) -> debug.Session fails { Problem } {
-    let machine = sim.Machine.boot(b.file) catch { e => fail spoken("$e") }
-    debug.Session.new(move machine, b.file)
+priv fn build(source: [u8]) -> (elf.File, str) fails { Problem } {
+    let written = std.text.from_utf8_slice(source) ?? fail spoken("the text is not UTF-8")
+    let module = asm.assemble(written) catch { e => fail located(e) }
+    let inputs: Vec<link.Input> = [link.Input { path: "main.s", bytes: module.object(.Some("main.s")) }]
+    let target: link.Target = .Base { address: link.DEFAULT_BASE, entry: .Some(link.DEFAULT_ENTRY) }
+    let plan = link.plan(inputs, move target, link.Options { debug_lines: true }) catch { e => fail spoken("$e") }
+    let bytes = plan.executable() catch { e => fail refused(e) }
+    let file = elf.File.read(bytes) catch { e => fail spoken("$e") }
+    (file, module.extensions.architecture())
 }
 
-pub fn assemble(source: [u8]) -> Program fails { Problem } {
-    let b = build(source)?
-    let session = open(b)?
-    let rows: Vec<Row> = []
-    for section in b.file.sections {
-        if section.kind != .Progbits || !section.has(elf.EXECUTE) { continue }
-        let pc = section.address
-        while (pc - section.address).to_u64() < section.size && rows.len() < MAX_ROWS {
-            let fetched = session.machine.bus.memory.fetch(pc) catch { sim.Fault { .. } => break }
-            let line: Option<u32> = match session.lines.find(pc) { .Some(at) => .Some(at.line), .None => .None }
-            let data = "${if fetched.size == 4 { ".word" } else { ".half" }} ${rv.hex(fetched.raw)}"
-            rows.push(Row {
-                address: pc, size: fetched.size, word: fetched.raw, line, label: session.label(pc)
-                text: rv.disassemble(fetched.raw) ?? data
-            })
-            pc += fetched.size
-        }
+pub fn assemble(source: [u8]) -> (Program, sim.Machine) fails { Problem } {
+    let (file, architecture) = build(source)?
+    let machine = sim.Machine.boot(file) catch { e => fail spoken("$e") }
+    let lines = debug.source_map(file, machine.bus.memory) catch { e => fail spoken("$e") }
+    let program = Program { entry: file.entry, bytes: 0, architecture, sections: [], rows: [] }
+    for section in file.sections {
+        if !section.is_allocated() || section.size == 0 { continue }
+        program.sections.push(Section { name: section.name.clone(), address: section.address, size: section.size })
+        if section.kind == .Progbits { program.bytes += section.size }
+        if section.has(elf.EXECUTE) { program.list(file, section, machine.bus.memory, lines) }
     }
-    let size: u64 = 0
-    for section in b.file.sections {
-        if section.is_allocated() && section.kind == .Progbits { size += section.size }
-    }
-    Program { entry: b.file.entry, bytes: size, architecture: b.architecture.clone(), rows, map: b.map.clone() }
+    let memory: u64 = 0
+    for r in machine.bus.memory.regions { memory += r.data.len() }
+    if memory > MAX_MEMORY { fail spoken("the program needs $memory bytes of memory, more than the $MAX_MEMORY this library runs") }
+    (program, machine)
 }
 
-priv fn debug.Session.label(s: debug.Session, address: u32) -> Option<str> {
-    for symbol in s.symbols {
+priv fn Program.list(mut p: Program, file: elf.File, section: elf.Section, memory: sim.Memory, lines: dwarf.SourceMap) {
+    let pc = section.address
+    while (pc - section.address).to_u64() < section.size && p.rows.len() < MAX_ROWS {
+        let fetched = memory.fetch(pc) catch { sim.Fault { .. } => return }
+        let data = "${if fetched.size == 4 { ".word" } else { ".half" }} ${rv.hex(fetched.raw)}"
+        p.rows.push(Row {
+            address: pc, size: fetched.size, word: fetched.raw, label: file.label(pc)
+            line: match lines.find(pc) { .Some(at) => .Some(at.line), .None => .None }
+            text: rv.disassemble(fetched.raw) ?? data
+        })
+        pc += fetched.size
+    }
+}
+
+priv fn elf.File.label(file: elf.File, address: u32) -> Option<str> {
+    for symbol in file.symbols {
         let is_label = symbol.place is .Section(_) && symbol.name != "" && !symbol.name.starts_with(".L")
         if is_label && symbol.value == address { return .Some(symbol.name.clone()) }
     }
     .None
 }
 
-priv fn look(s: debug.Session, stop: str, reason: str) -> State {
-    let hart = s.machine.hart
-    State {
-        stop: stop.clone(), reason: reason.clone(), pc: hart.pc, ticks: s.ticks.to_u32(), retired: hart.retired
-        line: match s.lines.find(hart.pc) { .Some(at) => .Some(at.line), .None => .None }
-        registers: hart.registers.to_vec(), serial: s.machine.bus.uart.sent.clone()
-        pins: s.machine.bus.pins(), is_waiting: hart.is_waiting
-    }
+pub fn wire(mut m: sim.Machine, serial: [u8], levels: u32) fails { Problem } {
+    m.bus.drive(std.u32.MAX, levels)
+    m.bus.uart.receive(serial) catch { _ => fail spoken("too much serial input") }
 }
 
-pub fn run(source: [u8], serial: [u8], ticks: u32) -> State fails { Problem } {
-    let s = open(build(source)?)?
-    s.machine.bus.uart.receive(serial) catch { _ => fail spoken("too much serial input") }
-    let reason = s.resume(.Steps, std.num.min(ticks, MAX_TICKS)) catch { e => fail located(e) }
-    look(s, s.stop.name(), reason)
-}
-
-pub fn converse(source: [u8], commands: [u8]) -> Session fails { Problem } {
-    let s = open(build(source)?)?
-    let replies: Vec<Reply> = []
-    for command in text(commands)?.split("\n") {
-        if command.trim() == "" { continue }
-        if s.ticks > MAX_TICKS.to_u64() {
-            replies.push(Reply { command: command.clone(), answer: "this session has used its $MAX_TICKS ticks", is_refused: true })
+pub fn advance(mut m: sim.Machine, breakpoints: [u32], budget: Budget) -> Frame {
+    let retired = m.hart.retired
+    let pins = m.bus.pins()
+    let ticks: u32 = 0
+    let edges: Vec<u32> = [0, pins]
+    let touch: Option<Touch> = .None
+    let reason: str = ""
+    let stop: Stop = .Ticks
+    while ticks < std.num.min(budget.ticks, MAX_TICKS) {
+        let done = m.tick() catch {
+            fault => {
+                stop = if fault.cause == .Breakpoint { .Ebreak } else { .Fault }
+                reason = "$fault"
+                break
+            },
+        }
+        ticks += 1
+        if m.bus.pins() != pins {
+            pins = m.bus.pins()
+            edges.push(ticks)
+            edges.push(pins)
+        }
+        if done.access() is .Some(access) && !board.overlaps_device(access.address, access.width.bytes().to_u64()) {
+            touch = .Some(Touch { address: access.address, size: access.width.bytes(), is_write: access.is_write() })
+        }
+        if (breakpoints.any { pc => pc == m.hart.pc }) {
+            stop = .Line
             break
         }
-        replies.push(try { Reply { command: command.clone(), answer: s.execute(command)?, is_refused: false } } catch {
-            e => Reply { command: command.clone(), answer: e.message.clone(), is_refused: true },
-        })
+        if m.hart.retired - retired >= budget.instructions.to_u64() {
+            stop = .Instructions
+            break
+        }
     }
-    Session { replies, state: look(s, s.stop.name(), "") }
+    Frame {
+        stop, reason, ticks, edges, touch, pins, pc: m.hart.pc, retired: m.hart.retired
+        registers: m.hart.registers.x.to_vec(), serial: std.mem.take(mut m.bus.uart.sent), outputs: m.bus.gpio.direction
+        is_waiting: m.hart.is_waiting
+    }
 }
 
-pub fn rehearse(source: [u8], plan: [u8]) -> Trace fails { Problem } {
-    let s = open(build(source)?)?
-    let written = text(plan)?
-    let p = bench.Plan.parse(written) catch { e => fail located(e) }
-    let wave = bench.Wave.new(p.period)
-    let summary = p.run(mut s.machine, { m, tick => wave.sample(m, tick)? }, { _, _ => () }) catch { e => fail located(e) }
-    s.ticks = summary.ticks.to_u64()
-    Trace { summary: "$summary", vcd: wave.finish(summary.ticks), state: look(s, summary.ending.name(), "") }
+pub fn peek(m: sim.Machine, address: u32, mut out: [u8]) -> u32 {
+    for i in 0..out.len().to_u32() {
+        let byte = m.bus.memory.read(address.wrapping_add(i), .Byte) catch { sim.Fault { .. } => return i }
+        out[i.to_u64()] = byte.to_u8()
+    }
+    out.len().to_u32()
 }

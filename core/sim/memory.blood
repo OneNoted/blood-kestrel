@@ -3,12 +3,14 @@ namespace sim
 @derive(Copy, Eq)
 pub enum Permission { Fetch, Load, Store }
 
+@derive(bind.Pack)
 pub struct Region {
     pub address: u32
     pub flags: u32
     pub data: Vec<u8>
 }
 
+@derive(bind.Pack)
 pub struct Memory {
     pub regions: Vec<Region> = []
     pub is_compact: bool = false

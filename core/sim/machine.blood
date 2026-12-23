@@ -3,6 +3,7 @@ namespace sim
 priv const ERASED: u8 = 0xff
 priv const UNSET: u8 = 0xa5
 
+@derive(bind.Pack)
 pub struct Machine {
     pub hart: Hart
     pub bus: Bus
@@ -81,5 +82,5 @@ pub fn Machine.run(mut m: Machine, ticks: u64) -> Stop {
 
 pub fn Machine.report(m: Machine, stop: Stop) -> str {
     let why = match stop { .Breakpoint => "breakpoint", .Limit => "tick limit", .Fault(f) => "$f" }
-    "$why pc=${rv.hex(m.hart.pc)} retired=${m.hart.retired} a0=${rv.hex(m.hart.registers[10])}"
+    "$why pc=${rv.hex(m.hart.pc)} retired=${m.hart.retired} a0=${rv.hex(m.hart.registers.x[10])}"
 }

@@ -3,12 +3,12 @@ namespace sim
 test "CSR instructions swap, set and clear and give the old value" {
     let m = kit.boot("li a0,255\ncsrrw a0,mscratch,a0\ncsrrci a1,mscratch,7\ncsrrsi a2,mscratch,2\ncsrr a3,mscratch\nrdcycle a4\nrdinstret a5")?
     let _ = m.run(7)
-    assert m.hart.registers[10..16].to_vec() == [0, 255, 248, 250, 5, 6]
+    assert m.hart.registers.x[10..16].to_vec() == [0, 255, 248, 250, 5, 6]
 }
 
 test "writing a read-only CSR is illegal even with a zero value" {
     let m = kit.boot("csrr a0,mhartid\ncsrrs a1,cycle,t0")?
-    assert kit.fault_number(m.run(5)) == 2 && m.hart.retired == 1 && m.hart.registers[11] == 0
+    assert kit.fault_number(m.run(5)) == 2 && m.hart.retired == 1 && m.hart.registers.x[11] == 0
 }
 
 test "counters are 64 bits wide and written ones do not count" {
@@ -16,16 +16,16 @@ test "counters are 64 bits wide and written ones do not count" {
     m.hart.cycles = 0xffffffff
     m.bus.time = 0xffffffffffffffff
     let _ = m.run(3)
-    assert m.hart.registers[10] == 0xffffffff && m.hart.registers[11] == 1 && m.hart.registers[12] == 0 && m.bus.time == 2
+    assert m.hart.registers.x[10] == 0xffffffff && m.hart.registers.x[11] == 1 && m.hart.registers.x[12] == 0 && m.bus.time == 2
     let w = kit.boot("li t0,-1\ncsrw minstret,t0\nrdinstret a0\nrdinstreth a1\ncsrw mcycle,t0\nrdcycle a2\nrdcycleh a3")?
     let _ = w.run(7)
-    assert w.hart.registers[10..14].to_vec() == [0xffffffff, 1, 0xffffffff, 1] && w.hart.retired == 7 && w.bus.time == 7
+    assert w.hart.registers.x[10..14].to_vec() == [0xffffffff, 1, 0xffffffff, 1] && w.hart.retired == 7 && w.bus.time == 7
 }
 
 test "a handler skips an illegal instruction and returns" {
     let source = "la t0,handler\ncsrw mtvec,t0\ncsrsi mstatus,8\n.word 0xffffffff\nli a0,7\nebreak\nhandler: csrr a1,mcause\ncsrr a2,mtval\ncsrr a3,mstatus\ncsrr t1,mepc\naddi t1,t1,4\ncsrw mepc,t1\nmret"
     let m = kit.boot(source)?
-    assert m.run(32) is .Breakpoint && m.hart.registers[10..14].to_vec() == [7, 2, 0xffffffff, 0x1880]
+    assert m.run(32) is .Breakpoint && m.hart.registers.x[10..14].to_vec() == [7, 2, 0xffffffff, 0x1880]
     assert m.hart.status == 0x1888 && m.hart.cycles == m.hart.retired + 1
 }
 
@@ -37,7 +37,7 @@ test "exceptions go to the base of a vectored table" {
 test "sleep ends at the timer and mret goes on after it" {
     let source = "la t0,handler\ncsrw mtvec,t0\nli t0,128\ncsrw mie,t0\ncsrsi mstatus,8\nli t1,0x02004000\nli t2,20\nsw t2,0(t1)\nsw zero,4(t1)\nwfi\nli a0,42\nebreak\nhandler: rdtime a1\ncsrr a2,mcause\nli t2,-1\nsw t2,4(t1)\nmret"
     let m = kit.boot(source)?
-    assert m.run(40) is .Breakpoint && m.hart.registers[10..13].to_vec() == [42, 21, 0x80000007]
+    assert m.run(40) is .Breakpoint && m.hart.registers.x[10..13].to_vec() == [42, 21, 0x80000007]
     assert m.hart.cycles > m.hart.retired && !m.hart.is_waiting
 }
 
@@ -133,7 +133,7 @@ test "a sleeping program wakes on the chosen edge" {
     let _ = m.run(32)
     assert m.hart.is_waiting
     m.bus.drive(1, 1)
-    assert m.run(10) is .Breakpoint && m.hart.cause == 0x8000000b && m.hart.registers[12] == 1 && m.bus.gpio.pending == 0
+    assert m.run(10) is .Breakpoint && m.hart.cause == 0x8000000b && m.hart.registers.x[12] == 1 && m.bus.gpio.pending == 0
 }
 
 test "PWM settings take effect together at the end of a period" {
@@ -163,5 +163,5 @@ test "a zero period faults and keeps the staged one" {
 test "software output survives writes while PWM holds the pin" {
     let source = "li a0,0x10010000\nli a1,3\nsw a1,4(a0)\nsw a1,76(a0)\nsw a1,64(a0)\nsw a1,8(a0)\nlw s0,0(a0)\nsw a1,72(a0)\nlw s1,0(a0)\nsw zero,64(a0)\nlw s2,0(a0)\nebreak"
     let m = kit.boot(source)?
-    assert m.run(24) is .Breakpoint && m.hart.registers[8] == 0 && m.hart.registers[9] == 3 && m.hart.registers[18] == 3
+    assert m.run(24) is .Breakpoint && m.hart.registers.x[8] == 0 && m.hart.registers.x[9] == 3 && m.hart.registers.x[18] == 3
 }

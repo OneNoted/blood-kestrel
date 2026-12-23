@@ -101,7 +101,7 @@ pub fn Cluster.report(c: Cluster, schedule: Schedule) -> str {
     let out = "$stop ticks=${c.ticks} quantum=$quantum seed=${schedule.seed}"
     for m in c.members {
         let state = if m.is_halted { "halted" } else if m.hart.is_waiting { "waiting" } else { "running" }
-        out.push("\nhart=${m.hart.id} $state pc=${rv.hex(m.hart.pc)} retired=${m.hart.retired} a0=${rv.hex(m.hart.registers[10])}")
+        out.push("\nhart=${m.hart.id} $state pc=${rv.hex(m.hart.pc)} retired=${m.hart.retired} a0=${rv.hex(m.hart.registers.x[10])}")
         out.push(" sc_success=${m.claims} sc_failure=${m.failed_claims} invalidations=${m.invalidations}")
     }
     out

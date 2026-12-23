@@ -7,10 +7,24 @@ priv const SOFTWARE_PENDING: u32 = 0x008
 priv const TIMER_PENDING: u32 = 0x080
 priv const EXTERNAL_PENDING: u32 = 0x800
 
+pub struct Registers { pub x: [u32; 32] = [0; 32] }
+
+impl bind.Pack for Registers {
+    fn pack(r: Self, mut out: buf<u8>) {
+        for word in r.x { bind.Pack.pack(word, mut out) }
+    }
+    fn unpack(bytes: [u8], mut r: bind.Reader) -> Self fails { std.Malformed } {
+        let read = Registers {}
+        for word in mut read.x { word = bind.Pack.unpack(bytes, mut r)? }
+        read
+    }
+}
+
+@derive(bind.Pack)
 pub struct Hart {
     pub id: u32 = 0
     pub pc: u32
-    pub registers: [u32; 32] = [0; 32]
+    pub registers: Registers = Registers {}
     pub reservation: Option<u32> = .None
     pub is_waiting: bool = false
     pub retired: u64 = 0
@@ -56,10 +70,10 @@ pub fn Access.overlaps(a: Access, address: u32, size: u32) -> bool {
     a.address.to_u64() < address.to_u64() + size.to_u64() && address.to_u64() < a.address.to_u64() + a.width.bytes().to_u64()
 }
 
-pub fn Hart.read(hart: Hart, r: rv.Reg) -> u32 { hart.registers[r.to_u64()] }
+pub fn Hart.read(hart: Hart, r: rv.Reg) -> u32 { hart.registers.x[r.to_u64()] }
 
 pub fn Hart.write(mut hart: Hart, r: rv.Reg, value: u32) {
-    if r != rv.ZERO { hart.registers[r.to_u64()] = value }
+    if r != rv.ZERO { hart.registers.x[r.to_u64()] = value }
 }
 
 pub fn Hart.pending(hart: Hart, bus: Bus) -> u32 {

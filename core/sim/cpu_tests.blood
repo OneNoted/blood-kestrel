@@ -4,7 +4,7 @@ priv fn registers(source: str) -> [u32; 32] fails { script.Error, link.Error, el
     let m = kit.boot(source)?
     let stop = m.run(400)
     assert stop is .Breakpoint
-    m.hart.registers
+    m.hart.registers.x
 }
 
 test "arithmetic wraps and shifts use five bits" {
@@ -47,17 +47,17 @@ test "loads and stores extend, and touch only their bytes" {
 
 test "jumps keep their return address and only taken targets must be aligned" {
     let m = kit.boot("li a0,3\ncall loop\nbne zero,zero,2\njal ra,2\nloop: addi a0,a0,-1\nbnez a0,loop\nret")?
-    assert m.run(11) is .Limit && m.hart.registers[10] == 0 && m.hart.pc == 0x80000010
+    assert m.run(11) is .Limit && m.hart.registers.x[10] == 0 && m.hart.pc == 0x80000010
     let stop = m.run(1)
     assert kit.fault_number(stop) == 0 && stop is .Fault(f) && f.value == 0x80000012
-    assert m.hart.registers[1] == 0x8000000c
+    assert m.hart.registers.x[1] == 0x8000000c
 }
 
 test "an illegal instruction changes nothing" {
     let m = kit.boot("li a0,5\n.word 0x02051513")?
     let stop = m.run(5)
     assert stop is .Fault(f) && f.cause == .Illegal && f.value == 0x02051513
-    assert m.hart.pc == 0x80000004 && m.hart.retired == 1 && m.hart.registers[10] == 5
+    assert m.hart.pc == 0x80000004 && m.hart.retired == 1 && m.hart.registers.x[10] == 5
 }
 
 test "faults and stops do not retire" {
@@ -69,7 +69,7 @@ test "faults and stops do not retire" {
 
 test "compact and full instructions mix" {
     let m = kit.boot("c.jal go\nebreak\ngo: c.li a0,3\nc.jr ra")?
-    assert m.run(10) is .Breakpoint && m.hart.registers[1] == 0x80000002 && m.hart.registers[10] == 3 && m.hart.retired == 3
+    assert m.run(10) is .Breakpoint && m.hart.registers.x[1] == 0x80000002 && m.hart.registers.x[10] == 3 && m.hart.retired == 3
     assert m.hart.read_csr(m.bus, 0x301) == .Some(0x40001105)
     let bad = kit.boot(".option rvc\n.half 0,1")?
     assert bad.run(1) is .Fault(f) && f.cause == .Illegal && f.value == 0 && bad.hart.pc == 0x80000000
@@ -77,8 +77,8 @@ test "compact and full instructions mix" {
 
 test "a limit pauses and the next run goes on" {
     let m = kit.boot("loop: addi a0,a0,1\nj loop")?
-    assert m.run(11) is .Limit && m.hart.registers[10] == 6
-    assert m.run(5) is .Limit && m.hart.retired == 16 && m.hart.registers[10] == 8
+    assert m.run(11) is .Limit && m.hart.registers.x[10] == 6
+    assert m.run(5) is .Limit && m.hart.retired == 16 && m.hart.registers.x[10] == 8
 }
 
 test "serial output keeps zeros and the report says where it stopped" {
@@ -93,9 +93,9 @@ test "no word makes the machine trap in Blood" {
         let m = start.clone()
         m.bus.memory.is_compact = t.pick(2) == 0
         m.bus.memory.regions[0].data.put_u32_le(0, t.draw<u32>())
-        for i in 1..32 { m.hart.registers[i] = if t.pick(2) == 0 { t.draw<u32>() } else { 0x8000_0000 + t.pick(16).to_u32() } }
+        for i in 1..32 { m.hart.registers.x[i] = if t.pick(2) == 0 { t.draw<u32>() } else { 0x8000_0000 + t.pick(16).to_u32() } }
         let _ = m.run(3)
-        m.hart.registers[0] == 0
+        m.hart.registers.x[0] == 0
     }
 }
 
@@ -145,7 +145,7 @@ test "programmer images start on an entry that is fully programmed" {
     let firmware = image.Image { entry: .Some(0x08000002) }
     firmware.add(0x08000002, [13, 69, 2, 144])?
     let m = Machine.boot_image(image.Image.read(firmware.to_intel())?, b, .Rv32imc)?
-    assert m.run(4) is .Breakpoint && m.hart.registers[10] == 3 && m.bus.memory.read(b.flash.base, .Half)? == 0xffff
+    assert m.run(4) is .Breakpoint && m.hart.registers.x[10] == 3 && m.bus.memory.read(b.flash.base, .Half)? == 0xffff
     assert (try Machine.boot_image(firmware, b, .Rv32im)).is_err()
     for entry in [0x08000000u32, 0x08000004] {
         let short = image.Image { entry: .Some(entry) }

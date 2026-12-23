@@ -1,50 +1,123 @@
 namespace kestrel.web
 
 priv const LOOP: str = ".globl _start\n_start: li a0,3\nloop: addi a0,a0,-1\nbnez a0,loop\nli t0,0x10000000\nli t1,72\nsb t1,0(t0)\nebreak"
+priv const LAMP: str = """
+.globl _start
+_start:
+    li s0, 0x10010000
+    li t0, 0x100
+    sw t0, 4(s0)
+    sw t0, 40(sp)
+"""
+priv const BLINK: str = """
+.globl _start
+_start:
+    li s0, 0x10010000
+    li t0, 0x100
+    sw t0, 4(s0)
+    la s1, seen
+blink:
+    sw t0, 20(s0)
+    lw t1, 0(s0)
+    sw t1, 0(s1)
+    j blink
+.data
+seen: .word 0
+"""
+
+priv fn ticks(count: u32) -> Budget { Budget { ticks: count, instructions: std.u32.MAX } }
 
 test "a program comes back with its addresses, words and source lines" {
-    let p = assemble(LOOP)?
-    assert p.entry == 0x80000000 && p.rows.len() == 7 && p.bytes == 28 && p.map.contains("global _start")
+    let (p, machine) = assemble(LOOP)?
+    assert p.entry == 0x80000000 && machine.hart.pc == p.entry && p.rows.len() == 7 && p.bytes == 28
+    assert p.sections.len() == 1 && p.sections[0].name == ".text" && p.sections[0].size == 28
     assert p.rows[0].text == "addi x10, x0, 3" && p.rows[0].line == .Some(2) && p.rows[0].label == .Some("_start")
     assert p.rows[1].label == .Some("loop") && p.rows[2].text == "bne x10, x0, -4"
 }
 
-test "any number of ticks can be asked for again" {
-    let early = run(LOOP, b"", 3)?
-    assert early.stop == "step" && early.ticks == 3 && early.registers[10] == 2 && early.line == .Some(3)
-    let done = run(LOOP, b"", std.u32.MAX)?
-    assert done.stop == "ebreak" && done.serial == [72] && done.registers[10] == 0
-    let endless = run(".globl _start\n_start: j _start", b"", std.u32.MAX)?
-    assert endless.stop == "step" && endless.ticks == MAX_TICKS
+test "a machine stops at ticks, instructions, lines and ebreak" {
+    let (_, m) = assemble(LOOP)?
+    let early = advance(mut m, [], ticks(3))
+    assert early.stop == .Ticks && early.ticks == 3 && early.registers[10] == 2 && early.pc == 0x80000004
+    let one = advance(mut m, [], Budget { ticks: 100, instructions: 1 })
+    assert one.stop == .Instructions && one.ticks == 1 && one.registers[10] == 1
+    let line = advance(mut m, [0x8000000c], ticks(100))
+    assert line.stop == .Line && line.pc == 0x8000000c && line.registers[10] == 0
+    let done = advance(mut m, [], ticks(std.u32.MAX))
+    assert done.stop == .Ebreak && done.serial == [72] && done.retired == 10
+    let again = advance(mut m, [], ticks(5))
+    assert again.stop == .Ebreak && again.ticks == 0 && again.serial.is_empty()
+    let (_, endless) = assemble(".globl _start\n_start: j _start")?
+    assert advance(mut endless, [], ticks(std.u32.MAX)).ticks == MAX_TICKS
+}
+
+test "a machine survives being packed at any tick" {
+    let (_, whole) = assemble(BLINK)?
+    let (_, parts) = assemble(BLINK)?
+    let straight = advance(mut whole, [], ticks(60))
+    let toggles: Vec<u32> = []
+    let done: u32 = 0
+    for size in [1u32, 2, 3, 5, 8, 13, 28] {
+        let bytes = packed(parts)
+        parts = unpack(bytes)?
+        let frame = advance(mut parts, [], ticks(size))
+        for i in 1..frame.edges.len() / 2 {
+            toggles.push(done + frame.edges[2 * i])
+            toggles.push(frame.edges[2 * i + 1])
+        }
+        done += frame.ticks
+    }
+    assert packed(parts) == packed(whole)
+    assert toggles == straight.edges.view_of()[2..].to_vec() && toggles.len() > 20 && toggles[1] == 0x100
+}
+
+test "buttons and serial input arrive between two frames" {
+    let (_, m) = assemble(LOOP)?
+    wire(mut m, b"hi", 5)?
+    assert m.bus.pins() == 5 && m.bus.uart.has_input()
+    let frame = advance(mut m, [], ticks(1))
+    assert frame.edges == [0, 5] && frame.outputs == 0
+    wire(mut m, b"", 4)?
+    assert m.bus.pins() == 4
+}
+
+test "a frame names the memory that was touched last, not the devices" {
+    let (p, m) = assemble(BLINK)?
+    let frame = advance(mut m, [], ticks(9))
+    let seen = p.sections[1].address
+    assert frame.touch is .Some(touch) && touch.address == seen && touch.size == 4 && touch.is_write
+    let bytes: [u8; 8] = [9; 8]
+    assert peek(m, seen, mut bytes) == 4 && bytes == [0, 1, 0, 0, 9, 9, 9, 9]
+    assert peek(m, 0x1000, mut bytes) == 0
+}
+
+test "a fault says what happened" {
+    let (_, m) = assemble(LAMP)?
+    let frame = advance(mut m, [], ticks(100))
+    assert frame.stop == .Fault && frame.reason.contains("unmapped address") && frame.outputs == 0x100
 }
 
 test "problems carry the line of the source" {
     for (source, line) in [
         ("nop\nadd x1", Option.Some(2u64)), (".globl _start\n_start: nop\ncall nowhere", .Some(3)), ("nop", .None), ("", .None),
+        (".globl _start\n_start: nop\n.bss\n.zero 2000000", .None),
     ] {
-        let found = try { run(source, b"", 1)?; Option<u64>.Some(0) } catch { Problem { line, .. } => line }
+        let found = try { assemble(source)?; Option<u64>.Some(0) } catch { Problem { line, .. } => line }
         assert found == line
     }
 }
 
-test "a conversation goes on after a refusal" {
-    let s = converse(LOOP, "break loop\ncontinue\n\nnonsense\nregs a0")?
-    assert s.replies.len() == 4 && s.replies[2].is_refused && s.replies[3].answer == "a0=0x00000003" && s.state.stop == "breakpoint"
-}
-
-test "a bench plan gives a waveform" {
-    let t = rehearse(LOOP, "limit 40\nstop ebreak\ndrive 1,1,1\nuart \"H\"")?
-    assert t.summary.starts_with("ebreak ticks=10") && t.vcd.contains("$$dumpvars") && t.state.pins == 1
-    let line = try { rehearse(LOOP, "limit 40\nstop limit\ncheck 1,1,1")?; Option<u64>.None } catch { Problem { line, .. } => line }
-    assert line == .Some(3)
-}
-
-test "answers are JSON and only written when they fit" {
-    let whole: Vec<u8> = Vec.zeroed_u8(4096)
-    let size = hand_over(answer(try run(LOOP, b"", 1)), mut whole)
-    let text = std.text.from_utf8_slice(whole.view_of()[..size.to_u64()])?
-    assert text.starts_with("{\"ok\":{\"stop\":\"step\"")
+test "answers are only written when they fit and damaged machines are refused" {
+    let problem = spoken("no")
+    let whole: Vec<u8> = Vec.zeroed_u8(256)
+    let size = complain(problem, mut whole).to_u64()
+    assert whole.view_of()[4..size] == b"{\"error\":{\"line\":null,\"message\":\"no\"}}"
+    assert std.bytes.load_u32_le(whole, 0).to_u64() == size - 4
     let small: [u8; 4] = [7; 4]
-    assert hand_over(text, mut small) == size && small == [7, 7, 7, 7]
-    assert answer(try run("add", b"", 1)).starts_with("{\"error\":{\"line\":1,")
+    assert complain(problem, mut small).to_u64() == size && small == [7, 7, 7, 7]
+    let (_, m) = assemble(LOOP)?
+    let bytes = packed(m)
+    for cut in [0u64, 1, bytes.len() / 2, bytes.len() - 1] { assert (try unpack(bytes.view_of()[..cut])).is_err() }
+    bytes.push(0)
+    assert (try unpack(bytes)).is_err()
 }

@@ -9,10 +9,10 @@ test "harts share memory and serial and keep their registers" {
         for id in 0..4 { c.tick(id)? }
     }
     assert !c.is_running() && c.ticks == 32 && c.bus.time == 32 && c.bus.uart.sent == b"ABCD"
-    assert c.bus.memory.read(c.members[0].hart.registers[11], .Word)? == 4
+    assert c.bus.memory.read(c.members[0].hart.registers.x[11], .Word)? == 4
     for id in 0..4 {
         let hart = c.members[id].hart
-        assert hart.registers[10].to_u64() == id && hart.registers[13].to_u64() == id && hart.retired == 8 && hart.cycles == 8
+        assert hart.registers.x[10].to_u64() == id && hart.registers.x[13].to_u64() == id && hart.retired == 8 && hart.cycles == 8
     }
 }
 
@@ -24,7 +24,7 @@ test "a claim by one hart breaks the reservation of the other" {
         c.tick(1)?
     }
     assert c.members[0].claims == 1 && c.members[1].failed_claims == 1 && c.members[1].invalidations == 1
-    assert c.members[1].hart.registers[12] == 1 && c.bus.memory.read(c.members[0].hart.registers[10], .Word)? == 10
+    assert c.members[1].hart.registers.x[12] == 1 && c.bus.memory.read(c.members[0].hart.registers.x[10], .Word)? == 10
 }
 
 test "only an overlapping store breaks a reservation" {
@@ -42,7 +42,7 @@ test "only an overlapping store breaks a reservation" {
 test "every increment commits once, whatever the turns" {
     let file = kit.firmware("la t0,item\nretry: lr.w.aq t1,(t0)\naddi t1,t1,1\nsc.w.rl t2,t1,(t0)\nbnez t2,retry\nebreak\n.data\nitem: .word 0")?
     let c = Cluster.boot(file, HartCount(4))?
-    assert c.run(1_000_000, TURNS)? && c.bus.memory.read(c.members[0].hart.registers[5], .Word)? == 4
+    assert c.run(1_000_000, TURNS)? && c.bus.memory.read(c.members[0].hart.registers.x[5], .Word)? == 4
     for i in 0..4 { assert c.members[i].claims == 1 && c.members[i].failed_claims == i && c.members[i].invalidations == i }
     let calm = Cluster.boot(file, HartCount(4))?
     assert calm.run(1_000_000, Schedule { quantum: 10, seed: 0 })? && calm.members.all { m => m.failed_claims == 0 }

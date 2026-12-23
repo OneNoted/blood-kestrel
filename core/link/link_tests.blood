@@ -101,7 +101,7 @@ test "libraries give only the members that are needed, through cycles" {
     let p = plan([two, one], kit.at(0x1000, "start"), Options {})?
     let file = elf.File.read(p.executable()?)?
     let m = sim.Machine.boot(file)?
-    assert m.run(12) is .Breakpoint && m.hart.registers[10] == 13 && file.is_compact() && !file.inspect().contains("dead")
+    assert m.run(12) is .Breakpoint && m.hart.registers.x[10] == 13 && file.is_compact() && !file.inspect().contains("dead")
     let text = p.map()?
     assert text.contains("entry needs start from one.a(start.o)") && text.contains("one.a(start.o) needs f from two.a(f.o)")
 }
@@ -123,7 +123,7 @@ test "collection follows calls, data and cycles and forgets the rest" {
     let lib = kit.object("lib", ".section .text.f\n.globl f\nf: la a0,ptr\nlw a0,0(a0)\nret\n.section .data.ptr\nptr: .word f\n.section .bss.dead\n.zero 32")?
     let p = plan([start, lib], kit.at(0x1000, "start"), Options { collect: true })?
     let m = sim.Machine.boot(elf.File.read(p.executable()?)?)?
-    assert m.run(32) is .Breakpoint && m.hart.registers[10] == 0x100c && m.bus.memory.regions.len() == 2
+    assert m.run(32) is .Breakpoint && m.hart.registers.x[10] == 0x100c && m.bus.memory.regions.len() == 2
     assert p.discarded == ["start .text.dead size 8", "lib .bss.dead size 32"]
 }
 
@@ -145,7 +145,7 @@ test "a discarded high part cannot answer for a live one" {
     let source = ".section .text.dead\nla a1,missing\n.section .text.start\n.globl start\nstart: la a0,item\nebreak\n.data\nitem: .word 123"
     let bytes = kit.executable([kit.object("a", source)?], 0, "start", Options { collect: true })?
     let m = sim.Machine.boot(elf.File.read(bytes)?)?
-    assert m.run(4) is .Breakpoint && m.hart.registers[10] == 12
+    assert m.run(4) is .Breakpoint && m.hart.registers.x[10] == 12
 }
 
 test "two high parts cannot share an address" {

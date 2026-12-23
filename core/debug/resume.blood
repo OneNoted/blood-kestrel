@@ -138,7 +138,7 @@ priv fn Session.result_of(s: Session, tick: sim.Tick) -> Option<(rv.Reg, u64)> {
     let .Some(rd) = done.instruction.destination() else { return .None }
     let low = s.machine.hart.read(rd).to_u64()
     if done.access is .Some(access) && access.width == .Double {
-        return .Some((rd, low | (s.machine.hart.registers[rd.to_u64() + 1].to_u64() << 32)))
+        return .Some((rd, low | (s.machine.hart.registers.x[rd.to_u64() + 1].to_u64() << 32)))
     }
     .Some((rd, low))
 }

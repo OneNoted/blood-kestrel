@@ -12,7 +12,7 @@ test "memory and registers are shown without running anything" {
         "0x80000002 <middle>  addi x11, x12, 44", "0x80000006  c.ebreak", "csr.misa=0x40001105", "0x80000009  0x000000ca", "<item>  0x0000cafe",
     ] { assert text.contains(part) }
     assert s.machine.hart.retired == 0
-    s.machine.hart.registers[10] = 7
+    s.machine.hart.registers.x[10] = 7
     assert s.execute("regs")?.contains("pc   0x80000000 <start>\nzero 0x00000000  ra   0x00000000") && s.execute("regs")?.contains("a0   0x00000007")
 }
 
@@ -30,9 +30,9 @@ test "breakpoints stop before the instruction and let go once" {
     let s = kit.session("addi a0,a0,1\nj start")?
     let _ = s.execute("break start")?
     assert s.execute("continue")?.contains("retired=0") && s.execute("continue 2")?.starts_with("breakpoint")
-    assert s.machine.hart.registers[10] == 1 && s.execute("step")?.starts_with("step") && s.machine.hart.registers[10] == 2
+    assert s.machine.hart.registers.x[10] == 1 && s.execute("step")?.starts_with("step") && s.machine.hart.registers.x[10] == 2
     let _ = s.execute("clear start")?
-    assert s.execute("continue 7")?.starts_with("tick limit") && s.machine.hart.registers[10] == 5 && s.ticks == 10
+    assert s.execute("continue 7")?.starts_with("tick limit") && s.machine.hart.registers.x[10] == 5 && s.ticks == 10
     assert refusal(mut s, "clear start").contains("no breakpoint") && refusal(mut s, "break 0").contains("unmapped")
 }
 
@@ -53,7 +53,7 @@ test "watches see any overlap, tell reads from writes and ignore faults" {
     let uart = kit.session("li a0,0x10000000\nlb a1,0(a0)\nsb a1,0(a0)\nebreak")?
     let _ = uart.run_script("send \"\\xff\"\nwatch w,0x10000000,1")?
     assert uart.execute("continue")?.contains("write 0x10000000 size=1 value=0x000000ff")
-    assert uart.machine.bus.uart.sent.len() == 1 && uart.machine.hart.registers[11] == 0xffffffff
+    assert uart.machine.bus.uart.sent.len() == 1 && uart.machine.hart.registers.x[11] == 0xffffffff
     let _ = uart.execute("unwatch")?
     assert uart.watches.is_empty()
     let unmapped = kit.session("lw a1,0(zero)")?
@@ -69,7 +69,7 @@ test "next and finish follow compact, nested and recursive calls" {
     let source = "la sp,top\nli a0,4\njal ra,again\nebreak\nagain: addi a0,a0,-1\nbeqz a0,done\naddi sp,sp,-4\nsw ra,0(sp)\njal ra,again\nlw ra,0(sp)\naddi sp,sp,4\ndone: ret\n.bss\n.zero 16\ntop:"
     let r = kit.session(source)?
     let _ = r.execute("step 3")?
-    assert r.execute("next 50")?.contains("0x80000010") && r.calls.frames.is_empty() && r.machine.hart.registers[10] == 0
+    assert r.execute("next 50")?.contains("0x80000010") && r.calls.frames.is_empty() && r.machine.hart.registers.x[10] == 0
 }
 
 test "a trap frame ends with mret even when the handler moves on" {
@@ -189,7 +189,7 @@ test "the stack meter sees peaks that recover and escapes that do too" {
     assert refusal(mut s, "stack check,31").contains("budget")
     let wild = kit.session("li sp,512\naddi sp,sp,-64\naddi sp,sp,64\nebreak")?
     let _ = wild.run_script("step\nstack on,480,512\ncontinue")?
-    assert wild.execute("stack")?.contains("escaped at 0x80000004 sp=0x000001c0") && wild.machine.hart.registers[2] == 512
+    assert wild.execute("stack")?.contains("escaped at 0x80000004 sp=0x000001c0") && wild.machine.hart.registers.x[2] == 512
 }
 
 test "no debug command makes the session trap" {

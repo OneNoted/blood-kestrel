@@ -151,7 +151,7 @@ priv fn Hart.wrote(mut hart: Hart, access: Access) -> Access {
 priv fn Hart.pair(hart: Hart, low: rv.Reg, width: rv.Width) -> u64 {
     if low == rv.ZERO { return 0 }
     let value = hart.read(low).to_u64()
-    if width == .Double { value | (hart.registers[low.to_u64() + 1].to_u64() << 32) } else { value & width_mask(width) }
+    if width == .Double { value | (hart.registers.x[low.to_u64() + 1].to_u64() << 32) } else { value & width_mask(width) }
 }
 
 priv fn Hart.exchange(
@@ -174,7 +174,7 @@ priv fn Hart.exchange(
         .Word => hart.write(rd, old.to_u32()),
         .Double => {
             hart.write(rd, old.to_u32())
-            if rd != rv.ZERO { hart.registers[rd.to_u64() + 1] = (old >> 32).to_u32() }
+            if rd != rv.ZERO { hart.registers.x[rd.to_u64() + 1] = (old >> 32).to_u32() }
         },
     }
     access

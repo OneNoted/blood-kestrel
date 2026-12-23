@@ -1,29 +1,57 @@
 namespace kestrel.web
 
 @export("kestrel_assemble")
-pub fn kestrel_assemble(source: [u8], mut out: [u8]) -> u32 { hand_over(answer(try assemble(source)), mut out) }
-
-@export("kestrel_run")
-pub fn kestrel_run(source: [u8], serial: [u8], ticks: u32, mut out: [u8]) -> u32 {
-    hand_over(answer(try run(source, serial, ticks)), mut out)
-}
-
-@export("kestrel_debug")
-pub fn kestrel_debug(source: [u8], commands: [u8], mut out: [u8]) -> u32 {
-    hand_over(answer(try converse(source, commands)), mut out)
-}
-
-@export("kestrel_bench")
-pub fn kestrel_bench(source: [u8], plan: [u8], mut out: [u8]) -> u32 { hand_over(answer(try rehearse(source, plan)), mut out) }
-
-priv fn answer<T: std.Json>(result: Result<T, Problem>) -> str {
-    match result {
-        .Ok(value) => "{\"ok\":${std.json.encode(value)}}",
-        .Err(problem) => "{\"error\":${std.json.encode(problem)}}",
+pub fn kestrel_assemble(source: [u8], mut out: [u8]) -> u32 {
+    match (try assemble(source)) {
+        .Ok(built) => hand_over(built.0, built.1, mut out),
+        .Err(problem) => complain(problem, mut out),
     }
 }
 
-priv fn hand_over(answer: str, mut out: [u8]) -> u32 {
-    if answer.len() <= out.len() { let _ = std.slice.copy_from(mut out, answer) }
-    answer.len().to_u32()
+@export("kestrel_advance")
+pub fn kestrel_advance(
+    machine: [u8], serial: [u8], levels: u32, breakpoints: [u32], ticks: u32, instructions: u32, mut out: [u8],
+) -> u32 {
+    let m = unpack(machine) catch { problem => return complain(problem, mut out) }
+    wire(mut m, serial, levels) catch { problem => return complain(problem, mut out) }
+    let frame = advance(mut m, breakpoints, Budget { ticks, instructions })
+    hand_over(frame, m, mut out)
+}
+
+@export("kestrel_peek")
+pub fn kestrel_peek(machine: [u8], address: u32, mut out: [u8]) -> u32 {
+    let m = unpack(machine) catch { Problem { .. } => return 0 }
+    peek(m, address, mut out)
+}
+
+priv fn unpack(bytes: [u8]) -> sim.Machine fails { Problem } {
+    try {
+        let r = bind.reader(bytes)?
+        let m: sim.Machine = bind.Pack.unpack(bytes, mut r)?
+        bind.finished(bytes, r)?
+        m
+    } catch { _ => fail Problem { line: .None, message: "these bytes are not a machine" } }
+}
+
+priv fn hand_over<T: std.Json>(value: T, m: sim.Machine, mut out: [u8]) -> u32 {
+    write("{\"ok\":${std.json.encode(value)}}", packed(m), mut out)
+}
+
+priv fn packed(m: sim.Machine) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    m.pack(mut bytes.items)
+    bytes
+}
+
+priv fn complain(problem: Problem, mut out: [u8]) -> u32 { write("{\"error\":${std.json.encode(problem)}}", [], mut out) }
+
+priv fn write(answer: str, machine: [u8], mut out: [u8]) -> u32 {
+    let start = 4 + answer.len()
+    let size = start + machine.len()
+    if size <= out.len() {
+        std.bytes.store_u32_le_slice(mut out, 0, answer.len().to_u32())
+        let _ = std.slice.copy_from(mut out[4..start], answer)
+        let _ = std.slice.copy_from(mut out[start..size], machine)
+    }
+    size.to_u32()
 }

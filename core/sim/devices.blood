@@ -4,6 +4,7 @@ priv const MAX_SERIAL: u64 = 1_048_576
 priv const GPIO_SIZE: u32 = 64
 priv const PWM_SIZE: u32 = 32
 
+@derive(bind.Pack)
 pub struct Uart {
     pub received: Vec<u8> = []
     pub taken: u64 = 0
@@ -11,7 +12,7 @@ pub struct Uart {
     pub interrupts: bool = false
 }
 
-@derive(Copy)
+@derive(Copy, bind.Pack)
 pub struct Gpio {
     pub external: u32 = 0
     pub direction: u32 = 0
@@ -22,17 +23,17 @@ pub struct Gpio {
     pub enable: u32 = 0
 }
 
-@derive(Copy)
+@derive(Copy, bind.Pack)
 pub struct Pulse {
     pub mask: u32 = 0
     pub period: u32 = 1
     pub duty: u32 = 0
 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, bind.Pack)
 pub enum PwmState { Off, Armed, Running }
 
-@derive(Copy)
+@derive(Copy, bind.Pack)
 pub struct Pwm {
     pub state: PwmState = .Off
     pub staged: Pulse = Pulse {}
@@ -40,6 +41,7 @@ pub struct Pwm {
     pub phase: u32 = 0
 }
 
+@derive(bind.Pack)
 pub struct Bus {
     pub memory: Memory
     pub uart: Uart = Uart {}

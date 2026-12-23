@@ -28,7 +28,7 @@ test "conditions take the first branch that holds" {
 test "macros take defaults and keywords and make their labels unique" {
     let source = ".macro delay reg:req, count=2\nli \\reg,\\count\nloop\\@: addi \\reg,\\reg,-1\nbnez \\reg,loop\\@\n.endm\nbegin: delay a0\ndelay count=3, reg=a1\nebreak"
     let m = kit.boot(source)?
-    assert m.run(32) is .Breakpoint && m.hart.retired == 12 && m.hart.registers[10] == 0 && m.hart.registers[11] == 0
+    assert m.run(32) is .Breakpoint && m.hart.retired == 12 && m.hart.registers.x[10] == 0 && m.hart.registers.x[11] == 0
     assert expand(source)?.contains("loop1:")
 }
 
