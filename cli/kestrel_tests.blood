@@ -61,6 +61,16 @@ test "problems name the file and leave the output alone" {
     }
 }
 
+test "options that would do nothing are refused" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        for (line, reason) in [
+            ("run --seed 3 a.s", "'--seed <N>' requires '--harts <N>'"), ("run --quantum 3 a.s", "requires '--harts <N>'"),
+            ("bench a.s a.bench --misses", "requires '--lcov <FILE>'"),
+            ("link -b a.board --base 4096 a.s --map", "'--base <ADDRESS>' cannot be used with '--board <FILE>'"),
+        ] { assert ask(line)?.starts_with("2||") && ask(line)?.contains(reason) }
+    }
+}
+
 test "single instructions go both ways" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         assert ask("encode addi a0, zero, -1")? == "0|0xfff00513\n|" && ask("decode 0xfff00513")? == "0|addi x10, x0, -1\n|"

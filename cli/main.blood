@@ -18,7 +18,7 @@ priv fn start_program(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } 
 
 pub fn Command.run(command: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
     match command {
-        .Run { inputs, power, ticks, harts, schedule } => return simulate(inputs, power, ticks, harts, schedule)?,
+        .Run { inputs, power, ticks, cluster } => return simulate(inputs, power, ticks, cluster)?,
         .Debug { input, script, power } => debug(input, script, power)?,
         .Bench { input, plans, power, vcd, lcov, misses } => bench(input, plans, power, vcd, lcov, misses)?,
         .Asm { input, output, debug_lines } => assemble(input, output, debug_lines)?,

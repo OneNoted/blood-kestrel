@@ -30,20 +30,22 @@ pub struct Power {
 }
 
 @derive(cli.Command, Copy)
-pub struct ScheduleOptions {
-    @cli.Command(default: "1", value_name: "TICKS", help: "Longest turn of a hart, up to 10000 ticks")
+pub struct ClusterOptions {
+    @cli.Command(value_name: "N", help: "Run 1 to 8 harts on shared memory")
+    harts: Option<Number>
+    @cli.Command(default: "1", value_name: "TICKS", require: "harts", help: "Longest turn of a hart, up to 10000 ticks")
     quantum: Number
-    @cli.Command(default: "0", value_name: "N", help: "Shuffle the turns from this seed, 0 for a fixed order")
+    @cli.Command(default: "0", value_name: "N", require: "harts", help: "Shuffle the turns from this seed, 0 for a fixed order")
     seed: Number
 }
 
 @derive(cli.Command)
 pub struct Layout {
-    @cli.Command(default: "0x80000000", value_name: "ADDRESS", help: "Address of the first byte")
+    @cli.Command(default: "0x80000000", value_name: "ADDRESS", conflicts: "board", help: "Address of the first byte")
     base: Number
-    @cli.Command(short: "e", value_name: "SYMBOL", help: "Where execution starts [default: _start]")
+    @cli.Command(short: "e", value_name: "SYMBOL", conflicts: "board", help: "Where execution starts [default: _start]")
     entry: Option<str>
-    @cli.Command(short: "b", value_name: "FILE", conflicts: "entry", help: "Split into flash and RAM as this board file says")
+    @cli.Command(short: "b", value_name: "FILE", help: "Split into flash and RAM as this board file says")
     board: Option<str>
     @cli.Command(help: "Leave out sections that nothing reaches")
     gc_sections: bool
@@ -93,9 +95,7 @@ pub enum Command {
         power: Power
         @cli.Command(short: "t", default: "1000000", value_name: "N", help: "Stop after this many ticks")
         ticks: Number
-        @cli.Command(value_name: "N", help: "Run 1 to 8 harts on shared memory")
-        harts: Option<Number>
-        schedule: ScheduleOptions
+        cluster: ClusterOptions
     }
     @cli.Command(help: "Debug a program with a script, or line by line from stdin")
     Debug {
@@ -116,7 +116,7 @@ pub enum Command {
         vcd: Option<str>
         @cli.Command(value_name: "FILE", help: "Write the line and branch coverage of all plans")
         lcov: Option<str>
-        @cli.Command(help: "With --lcov, list the lines and branches that were missed")
+        @cli.Command(require: "lcov", help: "With --lcov, list the lines and branches that were missed")
         misses: bool
     }
     @cli.Command(help: "Assemble a source file into an ELF object")

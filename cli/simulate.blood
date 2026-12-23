@@ -3,11 +3,11 @@ namespace kestrel
 priv const PROMPT: str = "(kestrel) "
 
 pub fn simulate(
-    paths: Vec<str>, power: Power, ticks: Number, harts: Option<Number>, schedule: ScheduleOptions,
+    paths: Vec<str>, power: Power, ticks: Number, cluster: ClusterOptions,
 ) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let on = power.load_board()?
     let program = read_program(paths, on)?
-    if harts is .Some(count) { return run_cluster(program, power, ticks, count, schedule)? }
+    if cluster.harts is .Some(count) { return run_cluster(program, power, ticks, count, cluster)? }
     let machine = start(program, power, on)?
     let stop = machine.run(ticks.value.to_u64())
     send(machine.bus.uart.sent, machine.report(stop))?
@@ -21,7 +21,7 @@ priv fn send(serial: [u8], report: str) needs { std.sys.Stdio } fails { Failure 
 }
 
 priv fn run_cluster(
-    program: Program, power: Power, ticks: Number, count: Number, options: ScheduleOptions,
+    program: Program, power: Power, ticks: Number, count: Number, options: ClusterOptions,
 ) -> u8 needs { std.sys.Stdio } fails { Failure } {
     let .Executable(file) = program else { fail refused("--harts needs an ELF executable") }
     if power.board is .Some(_) || power.serial is .Some(_) {
