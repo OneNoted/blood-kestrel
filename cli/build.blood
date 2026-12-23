@@ -55,27 +55,57 @@ pub fn archive(command: ArCommand) needs { std.sys.Fs, std.sys.Stdio } fails { F
 
 pub fn disassemble(path: str) needs { std.sys.Fs, std.sys.Stdio } fails { Failure } {
     let bytes = read(path)?
-    if !elf.is_elf(bytes) { return say(listing(path, bytes, 0)?)? }
+    if !elf.is_elf(bytes) { return say(bare_listing(path, bytes)?)? }
     let file = elf.File.read(bytes) catch { e => fail about(path, "$e") }
-    for section in file.sections {
-        if section.kind != .Progbits || !section.has(elf.EXECUTE) || section.size == 0 { continue }
-        say("${section.name}\n${listing(path, file.contents(section), section.address)?}")?
+    for i in 0..file.sections.len() {
+        let section = file.sections[i]
+        if section.kind == .Progbits && section.has(elf.EXECUTE) && section.size > 0 { say(section_listing(file, i))? }
     }
 }
 
-priv fn listing(path: str, code: [u8], base: u32) -> str fails { Failure } {
+@derive(Copy)
+priv struct Chunk {
+    word: u32
+    size: u64
+}
+
+priv fn chunk_at(code: [u8], at: u64) -> Option<Chunk> {
+    let size: u64 = if code[at] & 3 == 3 { 4 } else { 2 }
+    if code.len() - at < size { return .None }
+    let low = std.bytes.load_u16_le(code, at).to_u32()
+    let high = if size == 4 { std.bytes.load_u16_le(code, at + 2).to_u32() } else { 0 }
+    .Some(Chunk { word: low | (high << 16), size })
+}
+
+priv fn bare_listing(path: str, code: [u8]) -> str fails { Failure } {
     let out = std.text.Builder.new()
-    let is_bare = base == 0
     let at: u64 = 0
     while at < code.len() {
-        if code.len() - at < 2 || (code[at] & 3 == 3 && code.len() - at < 4) { fail about(path, "truncated instruction at byte $at") }
-        let size: u64 = if code[at] & 3 == 3 { 4 } else { 2 }
-        let word = if size == 4 { std.bytes.load_u32_le(code, at) } else { std.bytes.load_u16_le(code, at).to_u32() }
-        let known = rv.disassemble(word)
-        if known is .None && is_bare { fail about(path, "byte $at: ${rv.hex(word)} is not an instruction") }
-        let text = known ?? "${if size == 4 { ".word" } else { ".half" }} ${rv.hex(word)}"
-        out.push_line(if is_bare { text } else { "${rv.hex(base + at.to_u32())}  $text" })
-        at += size
+        let chunk = chunk_at(code, at) ?? fail about(path, "truncated instruction at byte $at")
+        out.push_line(rv.disassemble(chunk.word) ?? fail about(path, "byte $at: ${rv.hex(chunk.word)} is not an instruction"))
+        at += chunk.size
+    }
+    out.finish()
+}
+
+priv fn section_listing(file: elf.File, index: u64) -> str {
+    let section = file.sections[index]
+    let code = file.contents(section)
+    let labels = Map.new<u32, str>()
+    for symbol in file.symbols {
+        let is_label = symbol.place == .Section(index) && symbol.name != "" && !symbol.name.starts_with(".L") && !symbol.is_mapping()
+        if is_label && !labels.contains(symbol.value) { labels.insert(symbol.value, symbol.name.clone()) }
+    }
+    let out = std.text.Builder.new()
+    out.push_line(section.name)
+    let at: u64 = 0
+    while at < code.len() {
+        let address = section.address + at.to_u32()
+        if labels.get_view(address) is .Some(name) { out.push_line("$name:") }
+        let Some(chunk) = chunk_at(code, at) else { break }
+        let data = "${if chunk.size == 4 { ".word" } else { ".half" }} ${rv.hex(chunk.word)}"
+        out.push_line("  ${rv.hex(address)}  ${rv.disassemble(chunk.word) ?? data}")
+        at += chunk.size
     }
     out.finish()
 }

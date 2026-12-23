@@ -3,7 +3,7 @@ namespace link
 pub const DEFAULT_BASE: u32 = 0x8000_0000
 pub const DEFAULT_ENTRY: str = "_start"
 priv const MAX_IMAGE: u64 = 16_777_216
-priv const ADDRESS_END: u64 = 0x1_0000_0000
+priv const LAST_ADDRESS: u64 = 0xffff_ffff
 
 pub struct Options {
     pub collect: bool = false
@@ -125,7 +125,7 @@ priv fn Plan.place_block(mut plan: Plan, group: elf.Group, cursor: u64) -> u64 f
             end = elf.align_up(end, std.num.max(unit.file.sections[j].align, 1))
             unit.starts[j] = end.to_u32()
             end += unit.settled_size(j)
-            if end > ADDRESS_END { fail .Unplaceable { why: "the linked image exceeds 32-bit addresses" } }
+            if end > LAST_ADDRESS { fail .Unplaceable { why: "the linked image exceeds 32-bit addresses" } }
         }
     }
     plan.blocks[group.index()] = Block { group, address: start.to_u32(), physical: start.to_u32(), size: end - start, align }

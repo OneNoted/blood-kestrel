@@ -1,6 +1,7 @@
 namespace kestrel.web
 
 pub const MAX_TICKS: u32 = 1_000_000
+priv const MAX_ROWS: u64 = 20_000
 
 @derive(std.Json)
 pub struct Problem {
@@ -106,7 +107,7 @@ pub fn assemble(source: [u8]) -> Program fails { Problem } {
     for section in b.file.sections {
         if section.kind != .Progbits || !section.has(elf.EXECUTE) { continue }
         let pc = section.address
-        while (pc - section.address).to_u64() < section.size {
+        while (pc - section.address).to_u64() < section.size && rows.len() < MAX_ROWS {
             let fetched = session.machine.bus.memory.fetch(pc) catch { sim.Fault { .. } => break }
             let line: Option<u32> = match session.lines.find(pc) { .Some(at) => .Some(at.line), .None => .None }
             let data = "${if fetched.size == 4 { ".word" } else { ".half" }} ${rv.hex(fetched.raw)}"

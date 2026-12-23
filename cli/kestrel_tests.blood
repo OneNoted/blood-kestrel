@@ -37,6 +37,8 @@ test "an object, an archive, an executable and an image run alike" {
         }
         assert ask("ar list hello.a")?.contains(" hello.o\n") && ask("ar extract hello.a hello.o -o copy.o")? == "0||"
         assert std.sys.Fs.read("copy.o")? == std.sys.Fs.read("hello.o")?
+        assert ask("dis hello.elf")?.starts_with("0|.text\n_start:\n  0x80000000  lui x5, 65536\n")
+        assert ask("link --flat hello.s -o hello.bin")? == "0||" && ask("dis hello.bin")?.starts_with("0|lui x5, 65536\n")
     }
 }
 
