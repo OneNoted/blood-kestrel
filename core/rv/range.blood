@@ -1,0 +1,42 @@
+namespace rv
+
+@derive(Copy, Eq)
+pub struct Range {
+    pub low: i64
+    pub high: i64
+    pub step: i64 = 1
+}
+
+@derive(Copy)
+pub struct OutOfRange {
+    pub value: i64
+    pub range: Range
+}
+
+pub const IMMEDIATE_RANGE: Range = Range { low: -2048, high: 2047 }
+pub const SHIFT_RANGE: Range = Range { low: 0, high: 31 }
+pub const UPPER_RANGE: Range = Range { low: 0, high: 0xf_ffff }
+pub const WORD_RANGE: Range = Range { low: -0x8000_0000, high: 0xffff_ffff }
+pub const BRANCH_RANGE: Range = Range { low: -4096, high: 4094, step: 2 }
+pub const JUMP_RANGE: Range = Range { low: -1_048_576, high: 1_048_574, step: 2 }
+pub const COMPACT_BRANCH_RANGE: Range = Range { low: -256, high: 254, step: 2 }
+pub const COMPACT_JUMP_RANGE: Range = Range { low: -2048, high: 2046, step: 2 }
+pub const COMPACT_IMMEDIATE_RANGE: Range = Range { low: -32, high: 31 }
+
+pub fn Range.fit(range: Range, value: i64) -> i64 fails { OutOfRange } {
+    if value < range.low || value > range.high || value % range.step != 0 { fail OutOfRange { value, range } }
+    value
+}
+
+pub fn Range.data(width: u32) -> Range requires width > 0 && width <= 4 {
+    let modulus = (1u64 << (8 * width)).to_i64()
+    Range { low: -(modulus / 2), high: modulus - 1 }
+}
+
+impl std.Show for OutOfRange {
+    fn show(e: OutOfRange, mut out: str) {
+        if e.value < e.range.low || e.value > e.range.high {
+            out.push("${e.value} is outside ${e.range.low}..${e.range.high}")
+        } else { out.push("${e.value} is not a multiple of ${e.range.step}") }
+    }
+}

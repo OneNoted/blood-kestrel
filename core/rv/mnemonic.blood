@@ -1,0 +1,63 @@
+namespace rv
+
+pub const ALU: [(Alu, str, u32); 18] = [
+    (.Add, "add", 0), (.Sub, "sub", 0x100), (.Sll, "sll", 1), (.Slt, "slt", 2), (.Sltu, "sltu", 3),
+    (.Xor, "xor", 4), (.Srl, "srl", 5), (.Sra, "sra", 0x105), (.Or, "or", 6), (.And, "and", 7),
+    (.Mul, "mul", 8), (.Mulh, "mulh", 9), (.Mulhsu, "mulhsu", 10), (.Mulhu, "mulhu", 11),
+    (.Div, "div", 12), (.Divu, "divu", 13), (.Rem, "rem", 14), (.Remu, "remu", 15),
+]
+pub const IMMEDIATES: [(Alu, str, u32); 9] = [
+    (.Add, "addi", 0), (.Sll, "slli", 1), (.Slt, "slti", 2), (.Sltu, "sltiu", 3), (.Xor, "xori", 4),
+    (.Srl, "srli", 5), (.Sra, "srai", 0x105), (.Or, "ori", 6), (.And, "andi", 7),
+]
+pub const CONDITIONS: [(Condition, str, u32); 6] = [
+    (.Equal, "beq", 0), (.NotEqual, "bne", 1), (.Less, "blt", 4), (.AtLeast, "bge", 5),
+    (.LessUnsigned, "bltu", 6), (.AtLeastUnsigned, "bgeu", 7),
+]
+pub const LOADS: [(Load, str, u32); 5] = [
+    (.Byte, "lb", 0), (.Half, "lh", 1), (.Word, "lw", 2), (.ByteUnsigned, "lbu", 4), (.HalfUnsigned, "lhu", 5),
+]
+pub const STORES: [(Width, str, u32); 3] = [(.Byte, "sb", 0), (.Half, "sh", 1), (.Word, "sw", 2)]
+pub const CSR_OPS: [(CsrOp, str, u32); 3] = [(.Write, "csrrw", 1), (.Set, "csrrs", 2), (.Clear, "csrrc", 3)]
+pub const CSR_IMMEDIATES: [(CsrOp, str, u32); 3] = [(.Write, "csrrwi", 5), (.Set, "csrrsi", 6), (.Clear, "csrrci", 7)]
+pub const ATOMICS: [(Amo, str, u32); 10] = [
+    (.Add, "amoadd", 0), (.Swap, "amoswap", 1), (.Xor, "amoxor", 4), (.CompareSwap, "amocas", 5),
+    (.Or, "amoor", 8), (.And, "amoand", 12), (.Min, "amomin", 16), (.Max, "amomax", 20),
+    (.MinUnsigned, "amominu", 24), (.MaxUnsigned, "amomaxu", 28),
+]
+pub const WIDTHS: [(Width, str, u32); 4] = [(.Byte, "b", 0), (.Half, "h", 1), (.Word, "w", 2), (.Double, "d", 3)]
+pub const ORDERS: [(Order, str, u32); 4] = [
+    (.Relaxed, "", 0), (.Release, ".rl", 1), (.Acquire, ".aq", 2), (.AcquireRelease, ".aqrl", 3),
+]
+pub const PLAIN: [(Instruction, str, u32); 5] = [
+    (.EnvironmentCall, "ecall", 0x73), (.Breakpoint, "ebreak", 0x100073), (.MachineReturn, "mret", 0x30200073),
+    (.WaitForInterrupt, "wfi", 0x10500073), (.FenceInstructions, "fence.i", 0x100f),
+]
+
+pub fn named<T: Copy>(table: [(T, str, u32)], name: str) -> Option<T> {
+    for row in table {
+        if row.1 == name { return .Some(row.0) }
+    }
+    .None
+}
+
+priv fn coded<T: Copy>(table: [(T, str, u32)], code: u32) -> Option<T> {
+    for row in table {
+        if row.2 == code { return .Some(row.0) }
+    }
+    .None
+}
+
+priv fn code<T: Eq>(table: [(T, str, u32)], op: T) -> u32 {
+    for row in table {
+        if row.0 == op { return row.2 }
+    }
+    0
+}
+
+priv fn name<T: Eq>(table: [(T, str, u32)], op: T) -> str {
+    for row in table {
+        if row.0 == op { return row.1.clone() }
+    }
+    "?"
+}

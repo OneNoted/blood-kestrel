@@ -1,0 +1,173 @@
+namespace rv
+
+@derive(Copy, Eq)
+pub enum Alu {
+    Add, Sub, Sll, Slt, Sltu, Xor, Srl, Sra, Or, And
+    Mul, Mulh, Mulhsu, Mulhu, Div, Divu, Rem, Remu
+}
+
+@derive(Copy, Eq)
+pub enum Condition { Equal, NotEqual, Less, AtLeast, LessUnsigned, AtLeastUnsigned }
+
+@derive(Copy, Eq)
+pub enum Load { Byte, Half, Word, ByteUnsigned, HalfUnsigned }
+
+@derive(Copy, Eq)
+pub enum Width { Byte, Half, Word, Double }
+
+@derive(Copy, Eq)
+pub enum Amo { Add, Swap, Xor, Or, And, Min, Max, MinUnsigned, MaxUnsigned, CompareSwap }
+
+@derive(Copy, Eq)
+pub enum Order { Relaxed, Release, Acquire, AcquireRelease }
+
+@derive(Copy, Eq)
+pub enum CsrOp { Write, Set, Clear }
+
+@derive(Copy, Eq)
+pub enum CsrSource { Register(Reg), Immediate(u32) }
+
+@derive(Copy, Eq)
+pub enum Instruction {
+    Lui { rd: Reg, value: u32 }
+    Auipc { rd: Reg, value: u32 }
+    Jal { rd: Reg, offset: i32 }
+    Jalr { rd: Reg, base: Reg, offset: i32 }
+    Branch { when: Condition, a: Reg, b: Reg, offset: i32 }
+    Load { kind: Load, rd: Reg, base: Reg, offset: i32 }
+    Store { width: Width, source: Reg, base: Reg, offset: i32 }
+    Immediate { op: Alu, rd: Reg, a: Reg, value: i32 }
+    Register { op: Alu, rd: Reg, a: Reg, b: Reg }
+    LoadReserved { order: Order, rd: Reg, address: Reg }
+    StoreConditional { order: Order, rd: Reg, source: Reg, address: Reg }
+    Atomic { op: Amo, width: Width, order: Order, rd: Reg, source: Reg, address: Reg }
+    Csr { op: CsrOp, rd: Reg, csr: u32, source: CsrSource }
+    Fence { before: u32, after: u32 }
+    ReservedFence { word: u32 }
+    FenceInstructions
+    EnvironmentCall
+    Breakpoint
+    MachineReturn
+    WaitForInterrupt
+}
+
+pub fn Alu.is_shift(op: Alu) -> bool { op is .Sll | .Srl | .Sra }
+
+pub fn Alu.is_multiply(op: Alu) -> bool { code(ALU, op) & 8 != 0 }
+
+pub fn Width.bytes(width: Width) -> u32 { 1 << code(WIDTHS, width) }
+
+pub fn Load.width(kind: Load) -> Width {
+    match kind {
+        .Byte | .ByteUnsigned => .Byte,
+        .Half | .HalfUnsigned => .Half,
+        .Word => .Word,
+    }
+}
+
+pub fn Amo.accepts(op: Amo, width: Width, rd: Reg, source: Reg) -> bool {
+    width != .Double || (op == .CompareSwap && (rd | source) & 1 == 0)
+}
+
+pub fn Instruction.is_branch(i: Instruction) -> bool { i is .Branch { .. } }
+
+pub fn Instruction.decode(word: u32) -> Option<Instruction> {
+    let rd = Reg((word >> 7) & 31)
+    let a = Reg((word >> 15) & 31)
+    let b = Reg((word >> 20) & 31)
+    let third = (word >> 12) & 7
+    let high = word >> 25
+    let offset = word.to_i32() >> 20
+    match word & 127 {
+        0x37 => .Some(.Lui { rd, value: word >> 12 }),
+        0x17 => .Some(.Auipc { rd, value: word >> 12 }),
+        0x6f => .Some(.Jal { rd, offset: jump_offset(word) }),
+        0x67 if third == 0 => .Some(.Jalr { rd, base: a, offset }),
+        0x63 => .Some(.Branch { when: coded(CONDITIONS, third)?, a, b, offset: branch_offset(word) }),
+        0x03 => .Some(.Load { kind: coded(LOADS, third)?, rd, base: a, offset }),
+        0x23 => .Some(.Store { width: coded(STORES, third)?, source: b, base: a, offset: store_offset(word) }),
+        0x33 => .Some(.Register { op: coded(ALU, third | (high << 3))?, rd, a, b }),
+        0x13 if third & 3 != 1 => .Some(.Immediate { op: coded(IMMEDIATES, third)?, rd, a, value: offset }),
+        0x13 => .Some(.Immediate { op: coded(IMMEDIATES, third | (high << 3))?, rd, a, value: offset & 31 }),
+        0x2f => decode_atomic(word),
+        0x73 if third != 0 => {
+            let csr = word >> 20
+            if third < 4 {
+                .Some(.Csr { op: coded(CSR_OPS, third)?, rd, csr, source: .Register(a) })
+            } else {
+                .Some(.Csr { op: coded(CSR_IMMEDIATES, third)?, rd, csr, source: .Immediate(a) })
+            }
+        },
+        0x0f if third < 2 => .Some(decode_fence(word)),
+        _ => coded(PLAIN, word),
+    }
+}
+
+priv fn decode_fence(word: u32) -> Instruction {
+    let before = (word >> 24) & 15
+    let after = (word >> 20) & 15
+    if word == code(PLAIN, Instruction.FenceInstructions) { return .FenceInstructions }
+    if word & 0xf00f_ffff == 0x0f && before != 0 && after != 0 { return .Fence { before, after } }
+    .ReservedFence { word }
+}
+
+priv fn decode_atomic(word: u32) -> Option<Instruction> {
+    let rd = Reg((word >> 7) & 31)
+    let address = Reg((word >> 15) & 31)
+    let source = Reg((word >> 20) & 31)
+    let width = coded(WIDTHS, (word >> 12) & 7)?
+    let order = coded(ORDERS, (word >> 25) & 3)?
+    match word >> 27 {
+        2 if width == .Word && source == ZERO => .Some(.LoadReserved { order, rd, address }),
+        3 if width == .Word => .Some(.StoreConditional { order, rd, source, address }),
+        operation => {
+            let op = coded(ATOMICS, operation)?
+            if op.accepts(width, rd, source) { .Some(.Atomic { op, width, order, rd, source, address }) } else { .None }
+        },
+    }
+}
+
+pub fn Instruction.encode(i: Instruction) -> u32 {
+    match i {
+        .Lui { rd, value } => 0x37 | (rd << 7) | (value << 12),
+        .Auipc { rd, value } => 0x17 | (rd << 7) | (value << 12),
+        .Jal { rd, offset } => 0x6f | (rd << 7) | jump_bits(offset),
+        .Jalr { rd, base, offset } => fields(0x67, 0, rd, base) | upper(offset),
+        .Branch { when, a, b, offset } => fields(0x63, code(CONDITIONS, when), ZERO, a) | (b << 20) | branch_bits(offset),
+        .Load { kind, rd, base, offset } => fields(0x03, code(LOADS, kind), rd, base) | upper(offset),
+        .Store { width, source, base, offset } => {
+            fields(0x23, code(STORES, width), ZERO, base) | (source << 20) | store_bits(offset)
+        },
+        .Immediate { op, rd, a, value } => fields(0x13, code(IMMEDIATES, op), rd, a) | upper(value),
+        .Register { op, rd, a, b } => fields(0x33, code(ALU, op), rd, a) | (b << 20),
+        .LoadReserved { order, rd, address } => atomic(2, order, .Word, rd, address, ZERO),
+        .StoreConditional { order, rd, source, address } => atomic(3, order, .Word, rd, address, source),
+        .Atomic { op, width, order, rd, source, address } => atomic(code(ATOMICS, op), order, width, rd, address, source),
+        .Csr { op, rd, csr, source: .Register(from) } => fields(0x73, code(CSR_OPS, op), rd, from) | (csr << 20),
+        .Csr { op, rd, csr, source: .Immediate(value) } => {
+            fields(0x73, code(CSR_IMMEDIATES, op), rd, ZERO) | (value << 15) | (csr << 20)
+        },
+        .Fence { before, after } => 0x0f | (before << 24) | (after << 20),
+        .ReservedFence { word } => word,
+        .FenceInstructions | .EnvironmentCall | .Breakpoint | .MachineReturn | .WaitForInterrupt => code(PLAIN, i),
+    }
+}
+
+priv fn fields(opcode: u32, code: u32, rd: Reg, a: Reg) -> u32 {
+    opcode | (rd << 7) | ((code & 7) << 12) | (a << 15) | ((code >> 3) << 25)
+}
+
+priv fn upper(value: i32) -> u32 { value.to_u32() << 20 }
+
+priv fn atomic(operation: u32, order: Order, width: Width, rd: Reg, address: Reg, source: Reg) -> u32 {
+    fields(0x2f, code(WIDTHS, width), rd, address) | (source << 20) | (code(ORDERS, order) << 25) | (operation << 27)
+}
+
+pub fn Instruction.destination(i: Instruction) -> Option<Reg> {
+    let rd = match i {
+        .Lui { rd, .. } | .Auipc { rd, .. } | .Jal { rd, .. } | .Jalr { rd, .. } | .Load { rd, .. } | .Immediate { rd, .. } => rd,
+        .Register { rd, .. } | .LoadReserved { rd, .. } | .StoreConditional { rd, .. } | .Atomic { rd, .. } | .Csr { rd, .. } => rd,
+        _ => ZERO,
+    }
+    if rd == ZERO { .None } else { .Some(rd) }
+}

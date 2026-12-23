@@ -1,0 +1,81 @@
+namespace rv
+
+test "every word that decodes encodes back to itself" {
+    verify.property(seed: 41, trials: 20_000) { mut t =>
+        let word = t.draw<u32>()
+        match Instruction.decode(word) {
+            .Some(i) => i.encode() == word,
+            .None => true,
+        }
+    }
+}
+
+test "every opcode decodes something and survives a round trip" {
+    for opcode in [0x37u32, 0x17, 0x6f, 0x67, 0x63, 0x03, 0x23, 0x13, 0x33, 0x2f, 0x73, 0x0f] {
+        let seen: u32 = 0
+        for n in 0..4096 {
+            let word = (n.to_u32().wrapping_mul(0x9e37_79b1) & 0x01ff_ff80) | ((n.to_u32() & 0x21) << 25) | opcode
+            if Instruction.decode(word) is .Some(i) {
+                seen += 1
+                assert i.encode() == word
+            }
+        }
+        assert seen > 0
+    }
+}
+
+test "all compact halfwords either have no meaning or survive a round trip" {
+    let legal: u32 = 0
+    for n in 0..65536 {
+        let half = n.to_u16()
+        if half & 3 == 3 { continue }
+        if Compact.decode(half) is .Some(c) {
+            legal += 1
+            assert c.encode() == half
+        }
+    }
+    assert legal > 40_000
+}
+
+test "compact instructions expand to the words LLVM prints for them" {
+    for (half, text) in [
+        (0x757du16, "lui x10, 1048575"), (0x839a, "add x7, x0, x6"), (0x157d, "addi x10, x10, -1"),
+        (0x8c65, "and x8, x8, x9"), (0x0068, "addi x10, x2, 12"), (0x7139, "addi x2, x2, -64"),
+        (0x42d2, "lw x5, 20(x2)"), (0xdfaa, "sw x10, 252(x2)"), (0x5c6c, "lw x11, 124(x8)"),
+        (0xd11c, "sw x15, 32(x10)"), (0xdb79, "beq x14, x0, -42"), (0xe0b5, "bne x9, x0, 100"),
+        (0xb575, "jal x0, -340"), (0x2015, "jal x1, 36"),
+    ] {
+        let .Some(c) = Compact.decode(half) else { fail NotFound {} }
+        assert "${c.expand()}" == text
+    }
+}
+
+test "words agree with LLVM" {
+    assert disassemble(0x40c5d533) is .Some("sra x10, x11, x12")
+    assert disassemble(0x80000013) is .Some("addi x0, x0, -2048")
+    assert disassemble(0x41f55513) is .Some("srai x10, x10, 31")
+    assert disassemble(0x28b6052f) is .Some("amocas.b x10, x11, (x12)")
+    assert disassemble(0x28b6152f) is .Some("amocas.h x10, x11, (x12)")
+    assert disassemble(0xc0b615af) is .Some("amominu.h x11, x11, (x12)")
+}
+
+test "words outside the instruction set have no text" {
+    for word in [0x1415a52fu32, 0x1405b52f, 0x3000202f, 0xffffffff, 0x02051513, 0x1_0000] {
+        assert disassemble(word) is .None
+    }
+}
+
+test "fences with reserved fields are kept apart from the ones with a spelling" {
+    assert Instruction.decode(0x0ff0000f) is .Some(.Fence { before: 15, after: 15 })
+    assert Instruction.decode(0x8330000f) is .Some(.ReservedFence { word: 0x8330000f })
+    assert fence_bits("iorw") is .Some(15)
+    assert fence_bits("wr") is .None
+}
+
+test "architecture strings merge into the union of their features" {
+    let e = Extensions {}
+    assert e.merge("rv32i2p1_c2p0_zca1p0")
+    assert e.merge("rv32i2p1_m2p0_zmmul1p0")
+    assert !e.merge("rv64i2p1")
+    assert e.architecture() == "rv32i2p1_m2p0_c2p0_zmmul1p0"
+}

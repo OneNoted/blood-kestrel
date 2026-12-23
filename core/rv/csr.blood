@@ -1,0 +1,16 @@
+namespace rv
+
+priv const CSRS: [(u32, str); 23] = [
+    (0x300, "mstatus"), (0x301, "misa"), (0x304, "mie"), (0x305, "mtvec"), (0x340, "mscratch"),
+    (0x341, "mepc"), (0x342, "mcause"), (0x343, "mtval"), (0x344, "mip"),
+    (0xb00, "mcycle"), (0xb02, "minstret"), (0xb80, "mcycleh"), (0xb82, "minstreth"),
+    (0xc00, "cycle"), (0xc01, "time"), (0xc02, "instret"), (0xc80, "cycleh"), (0xc81, "timeh"), (0xc82, "instreth"),
+    (0xf11, "mvendorid"), (0xf12, "marchid"), (0xf13, "mimpid"), (0xf14, "mhartid"),
+]
+
+pub fn csr_named(name: str) -> Option<u32> {
+    for row in CSRS {
+        if row.1 == name { return .Some(row.0) }
+    }
+    .None
+}

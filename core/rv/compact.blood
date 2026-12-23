@@ -1,0 +1,194 @@
+namespace rv
+
+@derive(Copy, Eq)
+pub enum Compact {
+    Nop
+    Breakpoint
+    AddStackTo { rd: Reg, value: i32 }
+    AdjustStack { value: i32 }
+    Load { rd: Reg, base: Reg, offset: i32 }
+    Store { source: Reg, base: Reg, offset: i32 }
+    LoadStack { rd: Reg, offset: i32 }
+    StoreStack { source: Reg, offset: i32 }
+    AddImmediate { rd: Reg, value: i32 }
+    LoadImmediate { rd: Reg, value: i32 }
+    LoadUpper { rd: Reg, value: i32 }
+    AndImmediate { rd: Reg, value: i32 }
+    Shift { op: Alu, rd: Reg, by: i32 }
+    Combine { op: Alu, rd: Reg, b: Reg }
+    Add { rd: Reg, b: Reg }
+    Move { rd: Reg, b: Reg }
+    Jump { offset: i32 }
+    Call { offset: i32 }
+    JumpTo { target: Reg }
+    CallTo { target: Reg }
+    BranchZero { a: Reg, offset: i32 }
+    BranchNotZero { a: Reg, offset: i32 }
+}
+
+pub const COMPACT_ALU: [(Alu, str, u32); 4] = [
+    (.Sub, "c.sub", 0), (.Xor, "c.xor", 1), (.Or, "c.or", 2), (.And, "c.and", 3),
+]
+pub const COMPACT_SHIFTS: [(Alu, str, u32); 3] = [
+    (.Sll, "c.slli", 0x0002), (.Srl, "c.srli", 0x8001), (.Sra, "c.srai", 0x8401),
+]
+
+pub const JUMP_PLACES: [u32; 11] = [3, 4, 5, 11, 2, 7, 6, 9, 10, 8, 12]
+pub const BRANCH_PLACES: [u32; 8] = [3, 4, 10, 11, 2, 5, 6, 12]
+priv const WORD_PLACES: [u32; 5] = [6, 10, 11, 12, 5]
+priv const LOAD_STACK_PLACES: [u32; 6] = [4, 5, 6, 12, 2, 3]
+priv const STORE_STACK_PLACES: [u32; 6] = [9, 10, 11, 12, 7, 8]
+priv const ADD_STACK_PLACES: [u32; 8] = [6, 5, 11, 12, 7, 8, 9, 10]
+priv const ADJUST_STACK_PLACES: [u32; 6] = [6, 2, 5, 3, 4, 12]
+priv const IMMEDIATE_PLACES: [u32; 6] = [2, 3, 4, 5, 6, 12]
+
+pub fn scatter(places: [u32], low: u32, value: i32) -> u32 {
+    let bits = value.to_u32() >> low
+    let field: u32 = 0
+    for i in 0..places.len() { field |= ((bits >> i.to_u32()) & 1) << places[i] }
+    field
+}
+
+priv fn gather(places: [u32], low: u32, half: u32) -> i32 {
+    let value: u32 = 0
+    for i in 0..places.len() { value |= ((half >> places[i]) & 1) << (low + i.to_u32()) }
+    value.to_i32()
+}
+
+priv fn gather_signed(places: [u32], low: u32, half: u32) -> i32 requires places.len() < 16 && low < 16 {
+    sign_extend(gather(places, low, half).to_u32(), places.len().to_u32() + low)
+}
+
+pub fn Compact.decode(half: u16) -> Option<Compact> {
+    let h = half.to_u32()
+    let rd = Reg((h >> 7) & 31)
+    let b = Reg((h >> 2) & 31)
+    let high = Reg(8 + ((h >> 7) & 7))
+    let low = Reg(8 + ((h >> 2) & 7))
+    let value = gather_signed(IMMEDIATE_PLACES, 0, h)
+    let by = value & 63
+    match (h & 3, h >> 13) {
+        (0, 0) => {
+            let value = gather(ADD_STACK_PLACES, 2, h)
+            if value == 0 { .None } else { .Some(.AddStackTo { rd: low, value }) }
+        },
+        (0, 2) => .Some(.Load { rd: low, base: high, offset: gather(WORD_PLACES, 2, h) }),
+        (0, 6) => .Some(.Store { source: low, base: high, offset: gather(WORD_PLACES, 2, h) }),
+        (1, 0) => .Some(if h == 1 { .Nop } else { .AddImmediate { rd, value } }),
+        (1, 1) => .Some(.Call { offset: gather_signed(JUMP_PLACES, 1, h) }),
+        (1, 2) => .Some(.LoadImmediate { rd, value }),
+        (1, 3) if value == 0 => .None,
+        (1, 3) if rd == SP => .Some(.AdjustStack { value: gather_signed(ADJUST_STACK_PLACES, 4, h) }),
+        (1, 3) => .Some(.LoadUpper { rd, value }),
+        (1, 4) => match (h >> 10) & 3 {
+            2 => .Some(.AndImmediate { rd: high, value }),
+            3 if h & 0x1000 == 0 => .Some(.Combine { op: coded(COMPACT_ALU, (h >> 5) & 3)?, rd: high, b: low }),
+            kind if kind < 2 && by < 32 => .Some(.Shift { op: if kind == 0 { .Srl } else { .Sra }, rd: high, by }),
+            _ => .None,
+        },
+        (1, 5) => .Some(.Jump { offset: gather_signed(JUMP_PLACES, 1, h) }),
+        (1, 6) => .Some(.BranchZero { a: high, offset: gather_signed(BRANCH_PLACES, 1, h) }),
+        (1, 7) => .Some(.BranchNotZero { a: high, offset: gather_signed(BRANCH_PLACES, 1, h) }),
+        (2, 0) if by < 32 => .Some(.Shift { op: .Sll, rd, by }),
+        (2, 2) if rd != ZERO => .Some(.LoadStack { rd, offset: gather(LOAD_STACK_PLACES, 2, h) }),
+        (2, 4) => match (h & 0x1000 != 0, rd == ZERO, b == ZERO) {
+            (false, true, true) => .None,
+            (false, false, true) => .Some(.JumpTo { target: rd }),
+            (false, _, false) => .Some(.Move { rd, b }),
+            (true, true, true) => .Some(.Breakpoint),
+            (true, false, true) => .Some(.CallTo { target: rd }),
+            (true, _, false) => .Some(.Add { rd, b }),
+        },
+        (2, 6) => .Some(.StoreStack { source: b, offset: gather(STORE_STACK_PLACES, 2, h) }),
+        _ => .None,
+    }
+}
+
+pub fn Compact.encode(c: Compact) -> u16 {
+    let half: u32 = match c {
+        .Nop => 0x0001,
+        .Breakpoint => 0x9002,
+        .AddStackTo { rd, value } => ((rd & 7) << 2) | scatter(ADD_STACK_PLACES, 2, value),
+        .AdjustStack { value } => 0x6101 | scatter(ADJUST_STACK_PLACES, 4, value),
+        .Load { rd, base, offset } => 0x4000 | pair(base, rd) | scatter(WORD_PLACES, 2, offset),
+        .Store { source, base, offset } => 0xc000 | pair(base, source) | scatter(WORD_PLACES, 2, offset),
+        .LoadStack { rd, offset } => 0x4002 | (rd << 7) | scatter(LOAD_STACK_PLACES, 2, offset),
+        .StoreStack { source, offset } => 0xc002 | (source << 2) | scatter(STORE_STACK_PLACES, 2, offset),
+        .AddImmediate { rd, value } => 0x0001 | (rd << 7) | scatter(IMMEDIATE_PLACES, 0, value),
+        .LoadImmediate { rd, value } => 0x4001 | (rd << 7) | scatter(IMMEDIATE_PLACES, 0, value),
+        .LoadUpper { rd, value } => 0x6001 | (rd << 7) | scatter(IMMEDIATE_PLACES, 0, value),
+        .AndImmediate { rd, value } => 0x8801 | pair(rd, ZERO) | scatter(IMMEDIATE_PLACES, 0, value),
+        .Shift { op, rd, by } => {
+            let bank: u32 = if op == .Sll { 31 } else { 7 }
+            code(COMPACT_SHIFTS, op) | ((rd & bank) << 7) | scatter(IMMEDIATE_PLACES, 0, by)
+        },
+        .Combine { op, rd, b } => 0x8c01 | (code(COMPACT_ALU, op) << 5) | pair(rd, b),
+        .Move { rd, b } => 0x8002 | (rd << 7) | (b << 2),
+        .Add { rd, b } => 0x9002 | (rd << 7) | (b << 2),
+        .JumpTo { target } => 0x8002 | (target << 7),
+        .CallTo { target } => 0x9002 | (target << 7),
+        .Jump { offset } => 0xa001 | scatter(JUMP_PLACES, 1, offset),
+        .Call { offset } => 0x2001 | scatter(JUMP_PLACES, 1, offset),
+        .BranchZero { a, offset } => 0xc001 | pair(a, ZERO) | scatter(BRANCH_PLACES, 1, offset),
+        .BranchNotZero { a, offset } => 0xe001 | pair(a, ZERO) | scatter(BRANCH_PLACES, 1, offset),
+    }
+    half.to_u16()
+}
+
+priv fn pair(high: Reg, low: Reg) -> u32 { ((high & 7) << 7) | ((low & 7) << 2) }
+
+pub fn Compact.expand(c: Compact) -> Instruction {
+    match c {
+        .Nop => .Immediate { op: .Add, rd: ZERO, a: ZERO, value: 0 },
+        .Breakpoint => .Breakpoint,
+        .AddStackTo { rd, value } => .Immediate { op: .Add, rd, a: SP, value },
+        .AdjustStack { value } => .Immediate { op: .Add, rd: SP, a: SP, value },
+        .Load { rd, base, offset } => .Load { kind: .Word, rd, base, offset },
+        .Store { source, base, offset } => .Store { width: .Word, source, base, offset },
+        .LoadStack { rd, offset } => .Load { kind: .Word, rd, base: SP, offset },
+        .StoreStack { source, offset } => .Store { width: .Word, source, base: SP, offset },
+        .AddImmediate { rd, value } => .Immediate { op: .Add, rd, a: rd, value },
+        .LoadImmediate { rd, value } => .Immediate { op: .Add, rd, a: ZERO, value },
+        .LoadUpper { rd, value } => .Lui { rd, value: value.to_u32() & 0xf_ffff },
+        .AndImmediate { rd, value } => .Immediate { op: .And, rd, a: rd, value },
+        .Shift { op, rd, by } => .Immediate { op, rd, a: rd, value: by },
+        .Combine { op, rd, b } => .Register { op, rd, a: rd, b },
+        .Add { rd, b } => .Register { op: .Add, rd, a: rd, b },
+        .Move { rd, b } => .Register { op: .Add, rd, a: ZERO, b },
+        .Jump { offset } => .Jal { rd: ZERO, offset },
+        .Call { offset } => .Jal { rd: RA, offset },
+        .JumpTo { target } => .Jalr { rd: ZERO, base: target, offset: 0 },
+        .CallTo { target } => .Jalr { rd: RA, base: target, offset: 0 },
+        .BranchZero { a, offset } => .Branch { when: .Equal, a, b: ZERO, offset },
+        .BranchNotZero { a, offset } => .Branch { when: .NotEqual, a, b: ZERO, offset },
+    }
+}
+
+impl std.Show for Compact {
+    fn show(c: Compact, mut out: str) {
+        match c {
+            .Nop => out.push("c.nop"),
+            .Breakpoint => out.push("c.ebreak"),
+            .AddStackTo { rd, value } => out.push("c.addi4spn $rd, x2, $value"),
+            .AdjustStack { value } => out.push("c.addi16sp x2, $value"),
+            .Load { rd, base, offset } => out.push("c.lw $rd, $offset($base)"),
+            .Store { source, base, offset } => out.push("c.sw $source, $offset($base)"),
+            .LoadStack { rd, offset } => out.push("c.lwsp $rd, $offset(x2)"),
+            .StoreStack { source, offset } => out.push("c.swsp $source, $offset(x2)"),
+            .AddImmediate { rd, value } => out.push("c.addi $rd, $value"),
+            .LoadImmediate { rd, value } => out.push("c.li $rd, $value"),
+            .LoadUpper { rd, value } => out.push("c.lui $rd, ${value.to_u32() & 0xf_ffff}"),
+            .AndImmediate { rd, value } => out.push("c.andi $rd, $value"),
+            .Shift { op, rd, by } => out.push("${name(COMPACT_SHIFTS, op)} $rd, $by"),
+            .Combine { op, rd, b } => out.push("${name(COMPACT_ALU, op)} $rd, $b"),
+            .Add { rd, b } => out.push("c.add $rd, $b"),
+            .Move { rd, b } => out.push("c.mv $rd, $b"),
+            .Jump { offset } => out.push("c.j $offset"),
+            .Call { offset } => out.push("c.jal $offset"),
+            .JumpTo { target } => out.push("c.jr $target"),
+            .CallTo { target } => out.push("c.jalr $target"),
+            .BranchZero { a, offset } => out.push("c.beqz $a, $offset"),
+            .BranchNotZero { a, offset } => out.push("c.bnez $a, $offset"),
+        }
+    }
+}

@@ -1,0 +1,61 @@
+namespace rv
+
+@derive(Copy, Eq, Default)
+pub struct Extensions {
+    pub multiply: bool = false
+    pub atomic: bool = false
+    pub reservation: bool = false
+    pub subword_atomic: bool = false
+    pub compare_swap: bool = false
+    pub compact: bool = false
+    pub csr: bool = false
+    pub fence_instructions: bool = false
+}
+
+pub fn Extensions.observe(mut e: Extensions, i: Instruction) {
+    match i {
+        .Register { op, .. } if op.is_multiply() => e.multiply = true,
+        .LoadReserved { .. } | .StoreConditional { .. } => e.observe_atomic(),
+        .Atomic { op, width, .. } => {
+            e.observe_atomic()
+            if width is .Byte | .Half { e.subword_atomic = true }
+            if op == .CompareSwap { e.compare_swap = true }
+        },
+        .Csr { .. } => e.csr = true,
+        .FenceInstructions => e.fence_instructions = true,
+        _ => (),
+    }
+}
+
+priv fn Extensions.observe_atomic(mut e: Extensions) {
+    e.atomic = true
+    e.reservation = true
+}
+
+pub fn Extensions.architecture(e: Extensions) -> str {
+    let name = "rv32i2p1"
+    for (present, part) in [
+        (e.multiply, "_m2p0"), (e.atomic && e.reservation, "_a2p1"), (e.compact, "_c2p0"), (e.csr, "_zicsr2p0"),
+        (e.fence_instructions, "_zifencei2p0"), (e.multiply, "_zmmul1p0"), (e.atomic, "_zaamo1p0"),
+        (e.subword_atomic, "_zabha1p0"), (e.compare_swap, "_zacas1p0"), (e.reservation, "_zalrsc1p0"),
+    ] {
+        if present { name.push(part) }
+    }
+    name
+}
+
+pub fn Extensions.merge(mut e: Extensions, architecture: str) -> bool {
+    if !architecture.starts_with("rv32i") { return false }
+    for part in architecture.split("_") {
+        if part.starts_with("m") { e.multiply = true }
+        if part.starts_with("a") { e.observe_atomic() }
+        if part.starts_with("zaamo") { e.atomic = true }
+        if part.starts_with("zalrsc") { e.reservation = true }
+        if part.starts_with("zabha") { e.subword_atomic = true }
+        if part.starts_with("zacas") { e.compare_swap = true }
+        if part.starts_with("c") || part.starts_with("zca") { e.compact = true }
+        if part.starts_with("zicsr") { e.csr = true }
+        if part.starts_with("zifencei") { e.fence_instructions = true }
+    }
+    true
+}

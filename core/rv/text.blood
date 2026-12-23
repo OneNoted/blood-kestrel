@@ -1,0 +1,59 @@
+namespace rv
+
+priv const FENCE_SETS: [(u32, str); 4] = [(8, "i"), (4, "o"), (2, "r"), (1, "w")]
+
+impl std.Show for Instruction {
+    fn show(i: Instruction, mut out: str) {
+        match i {
+            .Lui { rd, value } => out.push("lui $rd, $value"),
+            .Auipc { rd, value } => out.push("auipc $rd, $value"),
+            .Jal { rd, offset } => out.push("jal $rd, $offset"),
+            .Jalr { rd, base, offset } => out.push("jalr $rd, $offset($base)"),
+            .Branch { when, a, b, offset } => out.push("${name(CONDITIONS, when)} $a, $b, $offset"),
+            .Load { kind, rd, base, offset } => out.push("${name(LOADS, kind)} $rd, $offset($base)"),
+            .Store { width, source, base, offset } => out.push("${name(STORES, width)} $source, $offset($base)"),
+            .Immediate { op, rd, a, value } => out.push("${name(IMMEDIATES, op)} $rd, $a, $value"),
+            .Register { op, rd, a, b } => out.push("${name(ALU, op)} $rd, $a, $b"),
+            .LoadReserved { order, rd, address } => out.push("lr.w${name(ORDERS, order)} $rd, ($address)"),
+            .StoreConditional { order, rd, source, address } => {
+                out.push("sc.w${name(ORDERS, order)} $rd, $source, ($address)")
+            },
+            .Atomic { op, width, order, rd, source, address } => {
+                out.push("${name(ATOMICS, op)}.${name(WIDTHS, width)}${name(ORDERS, order)} $rd, $source, ($address)")
+            },
+            .Csr { op, rd, csr, source: .Register(from) } => out.push("${name(CSR_OPS, op)} $rd, $csr, $from"),
+            .Csr { op, rd, csr, source: .Immediate(value) } => {
+                out.push("${name(CSR_IMMEDIATES, op)} $rd, $csr, $value")
+            },
+            .Fence { before, after } => out.push("fence ${fence_set(before)}, ${fence_set(after)}"),
+            .ReservedFence { word } => out.push(".word ${hex(word)}"),
+            .FenceInstructions | .EnvironmentCall | .Breakpoint | .MachineReturn | .WaitForInterrupt => {
+                out.push(name(PLAIN, i))
+            },
+        }
+    }
+}
+
+pub fn fence_set(bits: u32) -> str {
+    let set = ""
+    for row in FENCE_SETS {
+        if bits & row.0 != 0 { set.push(row.1) }
+    }
+    set
+}
+
+pub fn fence_bits(set: str) -> Option<u32> {
+    let bits: u32 = 0
+    for row in FENCE_SETS {
+        if set.contains(row.1) { bits |= row.0 }
+    }
+    if bits != 0 && fence_set(bits) == set { .Some(bits) } else { .None }
+}
+
+pub fn disassemble(word: u32) -> Option<str> {
+    if word & 3 != 3 {
+        if word > 0xffff { return .None }
+        return .Some("${Compact.decode(word.to_u16())?}")
+    }
+    .Some("${Instruction.decode(word)?}")
+}

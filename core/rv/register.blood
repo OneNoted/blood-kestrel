@@ -1,0 +1,47 @@
+namespace rv
+
+pub type Reg = u32 where self < 32
+
+pub const ZERO: Reg = Reg(0)
+pub const RA: Reg = Reg(1)
+pub const SP: Reg = Reg(2)
+pub const T0: Reg = Reg(5)
+pub const T1: Reg = Reg(6)
+
+priv const ABI: [str; 32] = [
+    "zero", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1", "a0", "a1", "a2", "a3", "a4", "a5",
+    "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6",
+]
+
+impl std.Show for Reg {
+    fn show(r: Reg, mut out: str) {
+        out.push("x")
+        out.push_u64(r.to_u64())
+    }
+}
+
+pub fn Reg.named(name: str) -> Option<Reg> {
+    if name == "fp" { return .Some(Reg(8)) }
+    for i in 0..32 {
+        if name == ABI[i] || name == "x$i" { return Reg.check(i.to_u32()) }
+    }
+    .None
+}
+
+pub fn Reg.index(r: Reg) -> u64 { r.to_u64() }
+
+pub fn Reg.is_link(r: Reg) -> bool { r == RA || r == T0 }
+
+pub fn Reg.is_compact(r: Reg) -> bool { r >= 8 && r < 16 }
+
+pub fn sign_extend(value: u32, width: u32) -> i32 requires width > 0 && width <= 32 {
+    let spare = 32 - width
+    (value << spare).to_i32() >> spare.to_i32()
+}
+
+pub fn hex(value: u32) -> str {
+    let digits = std.text.Builder.new()
+    digits.push_str("0x")
+    digits.push_hex(value.to_u64(), 8, .Lower)
+    digits.finish()
+}
