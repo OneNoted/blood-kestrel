@@ -27,8 +27,8 @@ test "VCD captures all initial signals and suppresses duplicate sleeping ticks" 
     let s = schedule("period 25\nlimit 12\nstop limit\ndrive 3,1,1\ndrive 7,1,0")?
     let wave = Wave { enabled: true }
     let _ = run_bench(mut cpu,s,mut wave)?
-    assert wave.text.contains("\$var wire 32 A pins \$end")
-    assert wave.text.contains("#0\n\$dumpvars")
+    assert wave.text.contains("$$var wire 32 A pins $$end")
+    assert wave.text.contains("#0\n$$dumpvars")
     assert wave.text.contains("#25\n1G")
     assert wave.text.contains("#75\nb00000000000000000000000000000001 A")
     assert !wave.text.contains("#100\n")

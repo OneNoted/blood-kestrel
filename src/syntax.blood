@@ -53,7 +53,7 @@ fn parse_line(text: str) -> Line fails { Invalid } {
     let end: u64 = 0
     while end < s.len() && s.byte(end) != 32 && s.byte(end) != 9 { end += 1 }
     if end == s.len() { return Line { name: s } }
-    Line { name: s[0..end], args: operands(s[end..s.len()])? }
+    Line { name: s[0..end].clone(), args: operands(s[end..s.len()].clone())? }
 }
 
 fn arity(line: Line, n: u64) fails { Invalid } {

@@ -15,12 +15,12 @@ test "strong definitions replace weak bindings and local names may repeat" {
 test "link plan refuses duplicate definitions and excessive addresses" {
     let a = input_object("a.o",".globl f\nf: nop\nret")?
     let message = try {
-        let _ = link_map([a,a],0)?
+        let _ = link_map([a.clone(),a.clone()],0)?
         ""
     } catch { Invalid { why } => why }
     assert message.contains("duplicate strong definition 'f'")
     let overflow = try {
-        let _ = link_map([a],0xfffffffc)?
+        let _ = link_map([a.clone()],0xfffffffc)?
         false
     } catch { Invalid { why } => why.contains("32-bit") }
     assert overflow
@@ -67,7 +67,7 @@ test "entry must be globally visible code" {
     let input = input_object("a.o","boot: ret\n.data\n.global value\nvalue: .word 0")?
     for entry in ["boot","value","absent"] {
         let failed = try {
-            let _ = link_executable([input],0x2000,entry)?
+            let _ = link_executable([input.clone()],0x2000,entry)?
             false
         } catch { Invalid { why } => why.contains("entry") }
         assert failed

@@ -1,11 +1,11 @@
 namespace kestrel
 
-fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.Malformed } {
     if args.len() == 0 { fail Invalid { why: usage() } }
-    if args.len() == 1 && args[0] == "--help" { std.sys.Stdio.println(usage()); return 0 }
+    if args.len() == 1 && args[0] == "--help" { say(usage())?; return 0 }
     if args.len() == 2 && (args[0] == "--help" || args[1] == "--help") {
         let name = if args[0] == "--help" { args[1] } else { args[0] }
-        std.sys.Stdio.println(brief(find_command(name)?))
+        say(brief(find_command(name)?))?
         return 0
     }
     let cmd = find_command(args[0])?
@@ -19,11 +19,16 @@ fn dispatch(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { In
     0
 }
 
+fn say(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("$text\n")?
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.os.Libc } {
+    provide { std.sys.Host } {
         try { dispatch(std.os.args())? }
         catch {
             Invalid { why } => { std.sys.Stdio.eprintln(why); 2u8 },
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("expected UTF-8 text"); 2u8 },
             std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: $kind"); 1u8 },
         }
     }

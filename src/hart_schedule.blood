@@ -55,7 +55,7 @@ fn cluster_report(system: Cluster, schedule: HartSchedule) -> str {
     text
 }
 
-fn cluster_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+fn cluster_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.Malformed } {
     let options = HartSchedule {}
     if args.len() > 3 { options.limit = unsigned(args[3])? }
     if args.len() > 4 { options.quantum = unsigned(args[4])? }

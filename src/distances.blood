@@ -27,7 +27,7 @@ fn distance_item(mut section: Section, item: str, width: u64, n: u64) -> bool fa
         addend = integer(extra)?
     }
     section.differences.push(Difference {
-        first: first, second: second[0..end], addend: addend
+        first: first, second: second[0..end].clone(), addend: addend
         line: n, offset: section.data.len(), width: width
     })
     for i in 0..width { section.data.push(0) }
@@ -56,7 +56,7 @@ fn distance_bits(m: Module, section: u64, diff: Difference) -> u64 fails { Inval
     let right = position_of(m,diff.second,here)?
     if left.section != right.section { fail Invalid { why: "label difference crosses sections" } }
     let value = left.offset.to_i64()-right.offset.to_i64()+diff.addend
-    let limit = 1i64 << (8*diff.width)
+    let limit = (1u64 << (8*diff.width)).to_i64()
     bits(bounded(value,-(limit/2),limit-1)?,8*diff.width)
 }
 

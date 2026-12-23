@@ -8,8 +8,8 @@ fn append_rows(mut rows: Vec<SourceRow>, text: str, line: u64) {
         if pos == 0 { break }
         while pos < tail.len() && (tail.byte(pos) == 32 || tail.byte(pos) == 9) { pos += 1 }
         if pos == tail.len() || tail.byte(pos) != 58 { break }
-        rows.push(source_row(tail[0..pos+1],line))
-        tail = tail[pos+1..tail.len()].trim()
+        rows.push(source_row(tail[0..pos+1].clone(),line))
+        tail = tail[pos+1..tail.len()].trim().clone()
     }
     if tail != "" { rows.push(source_row(tail,line)) }
 }

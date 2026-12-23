@@ -80,7 +80,10 @@ pub fn command(mut d: Debugger, text: str) -> str fails { Invalid } {
         if line.name == "expect" { return expect_command(d,line)? }
         examine(d,line)?
     }
-    catch { Fault { cause, value, why } => fail Invalid { why: "$why at ${hex(value)}" } }
+    catch {
+        Fault { cause, value, why } => fail Invalid { why: "$why at ${hex(value)}" },
+        _ => ?,
+    }
 }
 
 pub fn debug_script(mut d: Debugger, script: str) -> str fails { Invalid } {

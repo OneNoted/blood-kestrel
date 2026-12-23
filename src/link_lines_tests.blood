@@ -27,7 +27,7 @@ test "Unsupported line relocation fails only when debug data requested" {
     for h in elf.sections {
         if h.name == ".rela.debug_line" { obj.bytes[h.offset+4] = 37 }
     }
-    let _ = link_executable([obj],0,"start")?
+    let _ = link_executable([obj.clone()],0,"start")?
     let msg = try {
         let _ = link_selected([obj],0,"start",LinkOptions { debug_lines: true })?
         ""
@@ -52,7 +52,7 @@ test "Paired DWARF add and subtract relocations update one unaligned field" {
     assert overflow && read32(data,0)? == 0xbb0103aa
 }
 test "Overlapping line patches and addresses outside set-address operands are rejected" {
-    let patches = [LinePatch { at: 5, size: 2 },LinePatch { at: 2, size: 4 }]
+    let patches: Vec<LinePatch> = [LinePatch { at: 5, size: 2 },LinePatch { at: 2, size: 4 }]
     let overlap = try { check_line_patches(mut patches)?; false } catch { Invalid { why } => why.contains("overlapping") }
     assert overlap
     let obj = debug_object("wrong",".globl start\nstart: ebreak")?

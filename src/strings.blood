@@ -18,11 +18,11 @@ fn operands(text: str) -> Vec<str> fails { Invalid } {
     let tail = text.clone()
     loop {
         let pos = delimiter(tail,44)
-        let arg = tail[0..pos].trim()
+        let arg = tail[0..pos].trim().clone()
         if arg == "" { fail Invalid { why: "empty operand" } }
         args.push(arg)
         if pos == tail.len() { break }
-        tail = tail[pos+1..tail.len()]
+        tail = tail[pos+1..tail.len()].clone()
     }
     args
 }

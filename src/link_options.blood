@@ -15,9 +15,9 @@ fn link_options(args: Vec<str>, mut begin: u64) -> LinkOptions fails { Invalid }
             if options.debug_lines { fail Invalid { why: "duplicate --debug-lines" } }
             options.debug_lines = true
         } else if arg.starts_with("--keep=") {
-            let name = arg[7..arg.len()]
+            let name = arg[7..arg.len()].clone()
             validate_name(name)?
-            options.keep.push(name)
+            options.keep.push(move name)
         } else { fail Invalid { why: "unknown link option '$arg'" } }
     }
     if begin == args.len() { fail Invalid { why: "expected object or archive after options" } }

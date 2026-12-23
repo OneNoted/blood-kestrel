@@ -50,7 +50,7 @@ fn define_constant(mut m: Module, line: Line) fails { Invalid } {
         }
     }
     let value = integer(substitute(m,line.args[1]))?
-    m.constants.insert(name,Constant { value: value, frozen: line.name != ".set" })
+    m.constants.insert(name.clone(),Constant { value: value, frozen: line.name != ".set" })
     let index = declaration(mut m,name)?
     m.declarations[index].section = 0xfff1
     m.declarations[index].value = bits(value,32)

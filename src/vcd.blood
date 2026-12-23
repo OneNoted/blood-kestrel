@@ -14,13 +14,13 @@ fn vcd_width(index: u64) -> u64 {
 }
 
 fn wave_header(mut wave: Wave) {
-    wave.text.push("\$timescale 1 ns \$end\n\$scope module kestrel \$end\n")
+    wave.text.push("$$timescale 1 ns $$end\n$$scope module kestrel $$end\n")
     let ids = "ABCDEFGHIJ"
     let names = ["pins","external","direction","pending","pwm","mip","waiting","pc","uart_tx","uart_count"]
     for i in 0..10 {
-        wave.text.push("\$var wire ${vcd_width(i)} ${ids[i..i+1]} ${names[i]} \$end\n")
+        wave.text.push("$$var wire ${vcd_width(i)} ${ids[i..i+1]} ${names[i]} $$end\n")
     }
-    wave.text.push("\$upscope \$end\n\$enddefinitions \$end\n#0\n\$dumpvars\n")
+    wave.text.push("$$upscope $$end\n$$enddefinitions $$end\n#0\n$$dumpvars\n")
 }
 
 fn wave_value(mut text: str, index: u64, value: u64) {
@@ -56,6 +56,6 @@ fn wave_sample(mut wave: Wave, cpu: Machine, tick: u64, period: u64) fails { Inv
         wave_value(mut wave.text,i,values[i])
         wave.previous[i] = values[i]
     }
-    if tick == 0 { wave.text.push("\$end\n") }
+    if tick == 0 { wave.text.push("$$end\n") }
     if wave.text.len() > 16777216 { fail Invalid { why: "waveform exceeds 16 MiB" } }
 }

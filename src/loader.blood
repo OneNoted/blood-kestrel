@@ -56,8 +56,8 @@ pub fn load(bytes: Vec<u8>) -> Memory fails { Invalid } {
         if kind == 2 || kind == 3 { fail Invalid { why: "dynamic executables are unsupported" } }
         if kind == 1 { map_load(mut mem,bytes,at)? }
     }
-    for region in mem.regions {
-        if (region.flags & 1) != 0 && elf.entry%alignment == 0 && elf.entry >= region.address && elf.entry+alignment <= region.address+region.data.len() {
+    for area in mem.regions {
+        if (area.flags & 1) != 0 && elf.entry%alignment == 0 && elf.entry >= area.address && elf.entry+alignment <= area.address+area.data.len() {
             return mem
         }
     }

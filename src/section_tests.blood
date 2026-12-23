@@ -22,7 +22,7 @@ test "named sections group code before constants and preserve distinct address a
     let source = ".section .text.a,\"ax\",@progbits\nla a0,item\n.section .rodata.msg,\"a\"\n.byte 5\n.section .text.b,\"axR\"\nla a1,item\n.section .data.keep,\"awR\"\n.balign 16\nitem: .word 123"
     let bytes = assemble_at(source,0x1000)?
     let input = input_object("a",source)?
-    let linked = link_binary([input],0x1000)?
+    let linked = link_binary([input.clone()],0x1000)?
     assert bytes.len() == linked.len() && bytes.len() == 36
     for i in 0..bytes.len() { assert bytes[i] == linked[i] }
     let elf = read_elf(input.bytes)?

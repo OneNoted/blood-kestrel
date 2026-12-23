@@ -48,7 +48,7 @@ fn translate_ranges(unit: Unit, raw: SourceMap) -> SourceMap fails { Invalid } {
         if files.lookup(path) is .Some(index) { row.first.file = index }
         else {
             row.first.file = result.paths.len()
-            files.insert(path,row.first.file)
+            files.insert(path.clone(),row.first.file)
             result.paths.push(path.clone())
         }
         row.first.address = section_pc(unit,section,row.first.address)

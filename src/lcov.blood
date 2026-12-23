@@ -35,7 +35,7 @@ fn measure_case(initial: Machine, s: Schedule, mut p: Profile) -> str fails { In
     measured_bench(mut cpu,s,mut wave,mut p)?
 }
 
-fn coverage_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+fn coverage_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.Malformed } {
     let cold = args[0] == "cover-reset"
     let pos = if cold { 2u64 } else { 1u64 }
     let bytes = std.sys.Fs.read(args[pos])?
@@ -62,6 +62,6 @@ fn coverage_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Inva
     let result = source_coverage(initial.mem,map,profile)?
     let summary = coverage_report(result,misses)?
     let text = lcov(result)?
-    std.sys.Fs.write(destination,text.view_of())?
-    std.sys.Stdio.println(summary)
+    std.sys.Fs.write(destination,std.bytes.of_str(text))?
+    say(summary)?
 }

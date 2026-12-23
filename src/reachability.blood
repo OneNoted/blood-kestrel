@@ -31,7 +31,7 @@ fn record_export(mut graph: SectionGraph, unit: Unit, index: u64, symbol: Symbol
         if node.weak { return }
         if !previous.weak { fail Invalid { why: "${unit.path}: duplicate strong definition '${symbol.name}'" } }
     }
-    graph.definitions.insert(symbol.name,node)
+    graph.definitions.insert(symbol.name.clone(),node)
 }
 
 fn section_graph(plan: Plan) -> SectionGraph fails { Invalid } {

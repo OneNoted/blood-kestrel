@@ -34,7 +34,7 @@ pub fn reset(bytes: Vec<u8>, b: Board) -> Machine fails { Invalid } {
     validate_board(b)?
     let image = load(bytes)?
     let flash = physical_image(bytes,b)?
-    power_on(b,move flash,image.entry,image.compact)
+    power_on(b,flash,image.entry,image.compact)
 }
 
 fn power_on(b: Board, initial: Vec<u8>, entry: u64, compact: bool) -> Machine {
@@ -68,5 +68,5 @@ pub fn boot_image(image: Firmware, b: Board, isa: str) -> Machine fails { Invali
     }
     if !found { fail Invalid { why: "entry outside programmed bytes" } }
     let flash = flatten(image,b.flash.base,255)?
-    power_on(b,move flash,image.entry,compact)
+    power_on(b,flash,image.entry,compact)
 }

@@ -47,7 +47,7 @@ test "split placement refuses flash and stack overflow and boundary overrides" {
 }
 test "split link relocates writable objects through physical offsets and virtual targets" {
     let source = ".global _start\n_start: la a0,dest\nebreak\n.data\ndest: .word dest+4,__data_load,__stack_top"
-    let inputs = [input_object("startup",source)?]
+    let inputs: Vec<Input> = [input_object("startup",source)?]
     let b = board(TEST_BOARD)?
     let bytes = flash_binary(inputs,b)?
     assert bytes.len() == 24
@@ -84,7 +84,7 @@ test "reset rejects overlaps and physical loads outside the board" {
     let b = board(TEST_BOARD)?
     let input = input_object("a",".global _start\n_start: ret\n.data\n.word 1")?
     for physical in [b.flash.base,b.flash.base+b.flash.size,b.ram.base] {
-        let bytes = flash_executable([input],b)?
+        let bytes = flash_executable([input.clone()],b)?
         patch32(mut bytes,84+12,physical)?
         let rejected = try {
             let _ = reset(bytes,b)?

@@ -34,7 +34,7 @@ fn board_plan(inputs: Vec<Input>, b: Board, options: LinkOptions) -> Plan fails 
     let data_end = place_block(mut plan,2,b.ram.base)?
     let _ = place_block(mut plan,3,data_end)?
     let packed = if plan.blocks[1].size > 0 { fixed_end } else { text_end }
-    let data = plan.blocks[2]
+    let data = plan.blocks[2].clone()
     let start = if data.size > 0 { aligned(packed,data.align) } else { packed }
     plan.blocks[2].physical = start
     let end = start+data.size

@@ -6,8 +6,8 @@ fn identify(d: Debugger, address: u64) -> str {
     let best: u64 = 0
     for sym in d.symbols {
         if sym.section == 0 || sym.name == "" || sym.name.starts_with(".L@") { continue }
-        if sym.name == "\$x" || sym.name.starts_with("\$xrv") || sym.name.starts_with("\$x.") { continue }
-        if sym.name == "\$d" || sym.name.starts_with("\$d.") { continue }
+        if sym.name == "$$x" || sym.name.starts_with("$$xrv") || sym.name.starts_with("$$x.") { continue }
+        if sym.name == "$$d" || sym.name.starts_with("$$d.") { continue }
         if sym.value == address {
             exact = "<${sym.name}>"
             if sym.binding != 0 { break }
@@ -25,7 +25,7 @@ fn lookup_register(d: Debugger, name: str) -> u64 fails { Invalid, Fault } {
     if name == "pc" { return d.cpu.pc }
     if name.starts_with("gpio.") || name.starts_with("pwm.") { return peripheral_register(d.cpu,name)? }
     if name.starts_with("csr.") {
-        let id = csr_id(name[4..name.len()])?
+        let id = csr_id(name[4..name.len()].clone())?
         return csr_read(d.cpu.control,id,id)?
     }
     register(d.cpu,reg(name)?)

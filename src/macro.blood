@@ -21,7 +21,8 @@ fn parameter_named(m: Macro, name: str) -> u64 {
 fn macro_parameter(text: str) -> Parameter fails { Invalid } {
     let name = text.clone()
     let fallback = ""
-    if text.split_once("=") is .Some(pair) {
+    if text.contains("=") {
+        let pair = text.split_once("=") ?? fail Invalid { why: "expected a default" }
         name = pair.before.trim()
         fallback = pair.after.trim()
         if fallback == "" { fail Invalid { why: "empty default for '$name'" } }
@@ -48,7 +49,7 @@ fn define_macro(mut state: Expansion, rows: Vec<SourceRow>, begin: u64, limit: u
         if rows[i].op == ".macro" { fail Invalid { why: "nested macro definition" } }
         m.body.push(rows[i].clone())
     }
-    state.macros.insert(name,move m)
+    state.macros.insert(move name,move m)
     stop+1
 }
 
@@ -73,12 +74,12 @@ fn bind_parameters(m: Macro, call: Line) -> Map<str,str> fails { Invalid } {
         }
         if values.lookup(name) is .Some(_) { fail Invalid { why: "repeated argument '$name'" } }
         if value == "" { fail Invalid { why: "empty argument '$name'" } }
-        values.insert(name,value)
+        values.insert(move name,move value)
     }
     for p in m.params {
         if values.lookup(p.name) is .Some(_) { continue }
         if p.fallback == "" { fail Invalid { why: "missing argument '${p.name}' to '${m.name}'" } }
-        values.insert(p.name,p.fallback)
+        values.insert(p.name.clone(),p.fallback.clone())
     }
     values
 }

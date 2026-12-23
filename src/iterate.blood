@@ -21,7 +21,7 @@ fn iteration_values(line: Line) -> Vec<str> fails { Invalid } {
     for i in 0..chars.len() {
         let c = chars.byte(i)
         if c < 32 || c >= 127 { fail Invalid { why: ".irpc expects printable ASCII" } }
-        values.push(chars[i..i+1])
+        values.push(chars[i..i+1].clone())
     }
     values
 }
@@ -50,7 +50,7 @@ fn expand_iteration(mut state: Expansion, rows: Vec<SourceRow>, begin: u64, end:
     for value in values {
         if state.returning { break }
         let args = Map.new<str,str>()
-        args.insert(header.args[0],value)
+        args.insert(header.args[0].clone(),value.clone())
         let body = instantiate(mut state,rows,begin+1,stop,args)?
         expand_range(mut state,body,0,body.len(),depth+1)?
     }

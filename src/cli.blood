@@ -1,22 +1,22 @@
 namespace kestrel
 
-fn assembly_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+fn assembly_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.Malformed } {
     if args[0] == "expand" {
         let source = expand(std.sys.Fs.read_text(args[1])?)?
-        if source != "" { std.sys.Stdio.println(source.trim()) }
+        if source != "" { say(source.trim())? }
         return
     }
     if args[0] == "lines" {
         let listing = line_listing(std.sys.Fs.read(args[1])?)?
-        std.sys.Stdio.println(listing.trim())
+        say(listing.trim())?
         return
     }
     if args[0] == "segments" {
-        std.sys.Stdio.println(segments(std.sys.Fs.read(args[1])?)?)
+        say(segments(std.sys.Fs.read(args[1])?)?)?
         return
     }
     if args[0] == "inspect" {
-        std.sys.Stdio.println(inspect(std.sys.Fs.read(args[1])?)?)
+        say(inspect(std.sys.Fs.read(args[1])?)?)?
         return
     }
     if args[0] == "obj" {
@@ -29,27 +29,27 @@ fn assembly_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Inva
     if args[0] == "map" {
         let base = if args.len() == 3 { unsigned(args[2])? } else { 0u64 }
         let text = symbol_map(std.sys.Fs.read_text(args[1])?,base)?
-        if text != "" { std.sys.Stdio.println(text.trim()) }
+        if text != "" { say(text.trim())? }
     } else if args[0] == "asm" {
         let base = if args.len() == 4 { unsigned(args[3])? } else { 0u64 }
         let bytes = assemble_at(std.sys.Fs.read_text(args[1])?,base)?
         std.sys.Fs.write(args[2],bytes)?
     } else if args[0] == "dis" {
         let text = listing(std.sys.Fs.read(args[1])?)?
-        if text != "" { std.sys.Stdio.println(text.trim()) }
+        if text != "" { say(text.trim())? }
     } else if args[0] == "encode" {
-        std.sys.Stdio.println(hex(encode(args[1])?))
+        say(hex(encode(args[1])?))?
     } else if args[0] == "decode" {
-        std.sys.Stdio.println(disassemble(unsigned(args[1])?)?)
+        say(disassemble(unsigned(args[1])?)?)?
     }
 }
 
-fn image_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+fn image_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.Malformed } {
     if args[0] == "compare" {
         let left = named_image(std.sys.Fs.read(args[1])?,args[1])?
         let right = named_image(std.sys.Fs.read(args[2])?,args[2])?
         compare_image(left,right)?
-        std.sys.Stdio.println("matched ${left.data.len()} bytes, ${left.ranges.len()} ranges, entry ${start_name(left)}")
+        say("matched ${left.data.len()} bytes, ${left.ranges.len()} ranges, entry ${start_name(left)}")?
         return
     }
     if args[0] == "convert" {
@@ -65,12 +65,12 @@ fn image_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid
     }
     if args[0] == "image-map" {
         let image = named_image(std.sys.Fs.read(args[1])?,args[1])?
-        std.sys.Stdio.println(image_map(image))
+        say(image_map(image))?
         return
     }
 }
 
-fn simulation_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+fn simulation_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.Malformed } {
     if args[0] == "cluster" { return cluster_cli(args)? }
     let cold = (args[0] == "reset" || args[0] == "debug-reset")
     let from_image = args[0] == "run-image"
@@ -87,7 +87,7 @@ fn simulation_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fail
         let session = Debugger { cpu: move cpu, symbols: [] }
         attach_symbols(mut session,bytes)?
         let text = debug_script(mut session,std.sys.Fs.read_text(args[pos+1])?)?
-        if text != "" { std.sys.Stdio.println(text.trim()) }
+        if text != "" { say(text.trim())? }
         return 0
     }
     let limit = if args.len() >= pos+2 { unsigned(args[pos+1])? } else { 1000000u64 }

@@ -52,7 +52,7 @@ fn archive_member(bytes: Vec<u8>, table: Vec<u8>, field: str, offset: u64, size:
         name = ar_text(bytes,offset,count)?
     } else if field.starts_with("/") {
         name = long_name(table,ar_decimal(field[1..field.len()])?)?
-    } else if field.ends_with("/") { name = field[0..field.len()-1] }
+    } else if field.ends_with("/") { name = field[0..field.len()-1].clone() }
     if name == "" { fail Invalid { why: "empty archive member name" } }
     Member { name: name, offset: offset+count, size: size-count }
 }

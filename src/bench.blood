@@ -55,7 +55,7 @@ pub fn measured_bench(mut cpu: Machine, s: Schedule, mut wave: Wave, mut profile
     "$stop ticks=$tick retired=${cpu.retired} events=$cursor pins=${hex(pins(cpu))}"
 }
 
-fn bench_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+fn bench_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.Malformed } {
     if args[0] == "cover" || args[0] == "cover-reset" { coverage_cli(args)?; return }
     let cold = args[0] == "bench-reset"
     let pos = if cold { 2u64 } else { 1u64 }
@@ -64,7 +64,7 @@ fn bench_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid
     let s = schedule(std.sys.Fs.read_text(args[pos+1])?)?
     let wave = Wave { enabled: args.len() == pos+3 }
     let summary = run_bench(mut cpu,s,mut wave)?
-    if wave.enabled { std.sys.Fs.write(args[pos+2],wave.text.view_of())? }
+    if wave.enabled { std.sys.Fs.write(args[pos+2],std.bytes.of_str(wave.text))? }
     std.sys.Stdio.write_out(cpu.serial.view_of())?
     std.sys.Stdio.eprintln(summary)
 }

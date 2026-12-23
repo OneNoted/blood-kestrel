@@ -23,9 +23,9 @@ fn trace_frames(mut d: Debugger, pc: u64, retired: bool) {
     if d.stack.len() == 0 { return }
     let frame = d.stack[d.stack.len()-1]
     let mret = word == 0x30200073
-    if frame.trap && mret { let _ = d.stack.pop(); return }
+    if frame.trap && mret { let _ = try d.stack.pop(); return }
     if !frame.trap && opcode == 0x67 && rd == 0 && frame.successor == d.cpu.pc {
-        let _ = d.stack.pop()
+        let _ = try d.stack.pop()
     }
 }
 

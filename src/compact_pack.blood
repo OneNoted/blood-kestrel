@@ -2,7 +2,7 @@ namespace kestrel
 
 fn scatter(value: i64, positions: Vec<u64>, low: u64, signed: bool) -> u64 fails { Invalid } {
     let width = positions.len()+low
-    let limit = 1i64 << width
+    let limit = (1u64 << width).to_i64()
     if signed { limit = limit/2 }
     let minimum: i64 = if signed { -limit } else { 0 }
     let v = bits(bounded(value,minimum,limit-1)?,width)

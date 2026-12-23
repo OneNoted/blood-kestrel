@@ -16,7 +16,7 @@ fn include_unit(mut plan: Plan, mut libs: Libraries, unit: Unit) {
     if unit.elf.flags == 1 { plan.compact = true }
     for sym in unit.elf.symbols {
         if sym.name == "" || sym.binding == 0 { continue }
-        if sym.section != 0 { libs.defined.insert(sym.name,plan.units.len()) }
+        if sym.section != 0 { libs.defined.insert(sym.name.clone(),plan.units.len()) }
         else if sym.binding == 1 {
             libs.pending.push(Request { origin: unit.path.clone(), symbol: sym.name.clone() })
         }
@@ -36,7 +36,7 @@ fn catalog_library(mut libs: Libraries, input: Input, index: u64) fails { Invali
         for sym in unit.elf.symbols {
             if sym.section == 0 || sym.binding == 0 || sym.name == "" { continue }
             if libs.providers.lookup(sym.name) is .Some(_) { continue }
-            libs.providers.insert(sym.name,libs.candidates.len())
+            libs.providers.insert(sym.name.clone(),libs.candidates.len())
         }
         libs.candidates.push(move unit)
     }

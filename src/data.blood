@@ -7,7 +7,7 @@ fn symbolic(target: str, kind: u64, n: u64, at: u64) -> Fixup fails { Invalid } 
         let c = target.byte(i)
         if c != '+' && c != '-' { continue }
         name = target[0..i].trim()
-        let value = integer(target[i..target.len()])?
+        let value = integer(target[i..target.len()].clone())?
         addend = bounded(value,-2147483648,2147483647)?
         break
     }
@@ -28,7 +28,7 @@ fn emit_value(mut section: Section, item: str, width: u64, n: u64) fails { Inval
         emit32(mut section.data,0)
         return
     }
-    let modulus = 1i64 << (8*width)
+    let modulus = (1u64 << (8*width)).to_i64()
     let v = bounded(integer(item)?,-(modulus/2),modulus-1)?
     let encoded = bits(v,8*width)
     for k in 0..width { section.data.push(((encoded >> (8*k)) & 255).to_u8()) }
@@ -111,7 +111,7 @@ fn repeated_data(mut section: Section, line: Line) fails { Invalid } {
     if n > 1 { width = bounded(integer(line.args[1])?,1,4)?.to_u64() }
     let value: i64 = 0
     if n == 3 { value = integer(line.args[2])? }
-    let limit = 1i64 << (8*width)
+    let limit = (1u64 << (8*width)).to_i64()
     let pattern = bits(bounded(value,-(limit/2),limit-1)?,8*width)
     let length = count*width
     reserve(section,length)?

@@ -37,7 +37,7 @@ struct Coverage {
 fn covered_file(mut result: Coverage, path: str) -> u64 {
     if result.names.lookup(path) is .Some(i) { return i }
     let i = result.files.len()
-    result.names.insert(path,i)
+    result.names.insert(path.clone(),i)
     result.files.push(FileHits { path: path.clone() })
     i
 }

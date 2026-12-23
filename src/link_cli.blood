@@ -8,20 +8,20 @@ fn input_files(args: Vec<str>, start: u64) -> Vec<Input> needs { std.sys.Fs } fa
     files
 }
 
-fn archive_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+fn archive_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.Malformed } {
     if args[0] == "ar" {
         let bytes = archive(input_files(args,2)?)?
         std.sys.Fs.write(args[1],bytes)?
     } else if args[0] == "ar-list" {
         let all = members(std.sys.Fs.read(args[1])?)?
-        for item in all { std.sys.Stdio.println("${item.size} ${item.name}") }
+        for item in all { say("${item.size} ${item.name}")? }
     } else {
         let bytes = member_bytes(std.sys.Fs.read(args[1])?,args[2])?
         std.sys.Fs.write(args[3],bytes)?
     }
 }
 
-fn link_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError } {
+fn link_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid, std.sys.IoError, std.Malformed } {
     let name = args[0]
     let begin = if name.ends_with("-map") { 2u64 } else if name == "link" { 4u64 } else { 3u64 }
     let options = link_options(args,mut begin)?
@@ -29,7 +29,7 @@ fn link_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid,
     if name.starts_with("flash") {
         let b = board(std.sys.Fs.read_text(args[1])?)?
         let plan = board_plan(inputs,b,options)?
-        if name == "flash-map" { std.sys.Stdio.println(render_flash_map(plan,b)?.trim()); return }
+        if name == "flash-map" { say(render_flash_map(plan,b)?.trim())?; return }
         let image = if name == "flash" { emit_executable(plan,inputs,b.flash.base,b.entry)? }
                     else { link_bytes(plan,inputs,b.flash.base)? }
         std.sys.Fs.write(args[2],image)?
@@ -40,6 +40,6 @@ fn link_cli(args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio } fails { Invalid,
     let plan = link_plan(inputs,base,entry,options)?
     if name == "link" { std.sys.Fs.write(args[3],emit_executable(plan,inputs,base,entry)?)? }
     else if name == "link-bin" { std.sys.Fs.write(args[2],link_bytes(plan,inputs,base)?)? }
-    else if name == "link-map" { std.sys.Stdio.println(render_link_map(plan).trim()) }
-    else { std.sys.Stdio.println(render_trace(plan,inputs,base,entry)?.trim()) }
+    else if name == "link-map" { say(render_link_map(plan).trim())? }
+    else { say(render_trace(plan,inputs,base,entry)?.trim())? }
 }
