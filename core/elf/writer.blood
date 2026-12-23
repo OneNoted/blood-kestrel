@@ -25,7 +25,7 @@ priv fn NewSection.is_segment(s: NewSection) -> bool { s.load is .Some(_) && s.s
 
 priv fn NewSection.size(s: NewSection) -> u64 { if s.kind == .Nobits { s.reserve } else { s.data.len() } }
 
-pub fn intern(mut table: Vec<u8>, name: str) -> u32 {
+priv fn intern(mut table: Vec<u8>, name: str) -> u32 {
     if name == "" { return 0 }
     let at = table.len()
     table.push_str(name)

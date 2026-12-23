@@ -89,7 +89,7 @@ pub fn measure(memory: sim.Memory, map: dwarf.SourceMap, profile: Profile) -> Re
     Report { files }
 }
 
-pub fn File.totals(file: File) -> Totals {
+priv fn File.totals(file: File) -> Totals {
     let t = Totals { lines: file.lines.len() }
     for line in file.lines {
         t.retired += line.retired
@@ -109,7 +109,7 @@ impl std.Show for Totals {
     }
 }
 
-pub fn Report.totals(r: Report) -> Totals {
+priv fn Report.totals(r: Report) -> Totals {
     let sum = Totals {}
     for file in r.files {
         let t = file.totals()

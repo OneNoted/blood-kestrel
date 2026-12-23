@@ -5,7 +5,7 @@ pub type Reg = u32 where self < 32
 pub const ZERO: Reg = Reg(0)
 pub const RA: Reg = Reg(1)
 pub const SP: Reg = Reg(2)
-pub const T0: Reg = Reg(5)
+priv const T0: Reg = Reg(5)
 pub const T1: Reg = Reg(6)
 
 priv const ABI: [str; 32] = [

@@ -54,7 +54,7 @@ priv fn Unit.relocate_line_word(unit: Unit, mut program: Vec<u8>, mut origins: M
     program.put_u32_le(r.offset, value.to_u32())
 }
 
-pub fn patch_delta(mut program: Vec<u8>, file: elf.File, add: elf.Relocation, sub: elf.Relocation) fails { elf.Error } {
+priv fn patch_delta(mut program: Vec<u8>, file: elf.File, add: elf.Relocation, sub: elf.Relocation) fails { elf.Error } {
     let (width, partner): (u32, elf.RelocationKind) = match add.kind {
         .Add8 => (1, .Sub8),
         .Add16 => (2, .Sub16),

@@ -1,12 +1,12 @@
 namespace kestrel
 
-pub const VERSION: str = "0.20.0"
+priv const VERSION: str = "0.20.0"
 
 priv const TICK_LIMIT_STATUS: u8 = 3
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } { start_program(std.os.args()) }
 
-pub fn start_program(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+priv fn start_program(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     let command = cli.parse_versioned<Command>("kestrel", "kestrel $VERSION", args) catch { usage => return cli.report(usage) }
     command.run() catch {
         Failure { message, status } => {

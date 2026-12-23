@@ -14,7 +14,7 @@ pub fn attributes_section(e: rv.Extensions) -> NewSection {
     NewSection { name: ".riscv.attributes", kind: .Attributes, data }
 }
 
-pub fn read_attributes(mut e: rv.Extensions, bytes: [u8]) fails { Error } {
+priv fn read_attributes(mut e: rv.Extensions, bytes: [u8]) fails { Error } {
     let c = Cursor { end: bytes.len() }
     if c.u8(bytes)? != 'A' { fail .Unsupported { what: "attribute format" } }
     while !c.is_done() {

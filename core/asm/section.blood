@@ -1,6 +1,6 @@
 namespace asm
 
-pub const MAX_SECTION: u64 = 16_777_216
+priv const MAX_SECTION: u64 = 16_777_216
 
 pub struct Label {
     pub name: str
