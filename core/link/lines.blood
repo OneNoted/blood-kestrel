@@ -1,0 +1,107 @@
+namespace link
+
+pub fn Unit.read_lines(unit: Unit) -> dwarf.SourceMap fails { elf.Error } {
+    let map = dwarf.SourceMap {}
+    let program = dwarf.section_bytes(unit.file, ".debug_line")?.to_vec()
+    if program.is_empty() { return map }
+    let origins = Map.new<u64, u64>()
+    unit.relocate_lines(mut program, mut origins)?
+    let strings = dwarf.Strings {
+        line: dwarf.section_bytes(unit.file, ".debug_line_str")?, plain: dwarf.section_bytes(unit.file, ".debug_str")?
+    }
+    dwarf.read_programs(mut map, program, strings, mut origins)?
+    if !origins.is_empty() { fail .Malformed { what: "address relocation outside DW_LNE_set_address" } }
+    map
+}
+
+priv fn Unit.relocate_lines(unit: Unit, mut program: Vec<u8>, mut origins: Map<u64, u64>) fails { elf.Error } {
+    let file = unit.file
+    let relocations = [r for r in file.relocations if file.sections[r.section].name == ".debug_line" && r.kind != .None]
+    let end: u64 = 0
+    let i: u64 = 0
+    relocations.sort_by_key { r => r.offset }
+    while i < relocations.len() {
+        let r = relocations[i]
+        let width: u64 = match r.kind { .Word | .Add32 => 4, .Add16 => 2, .Add8 => 1, _ => fail .Unsupported { what: "${r.kind} in .debug_line" } }
+        if r.offset < end || r.offset + width > program.len() { fail .Malformed { what: ".debug_line relocation at ${r.offset}" } }
+        end = r.offset + width
+        i += 1
+        if r.kind == .Word {
+            unit.relocate_line_word(mut program, mut origins, r)?
+            continue
+        }
+        if i == relocations.len() { fail .Malformed { what: "line delta without its SUB relocation" } }
+        patch_delta(mut program, file, r, relocations[i])?
+        i += 1
+    }
+}
+
+priv fn Unit.relocate_line_word(unit: Unit, mut program: Vec<u8>, mut origins: Map<u64, u64>, r: elf.Relocation) fails { elf.Error } {
+    let symbol = unit.file.symbols[r.symbol]
+    let .Section(home) = symbol.place else { fail .Malformed { what: ".debug_line relocation without a section" } }
+    let section = unit.file.sections[home]
+    let value = symbol.value.to_i64() + r.addend.to_i64()
+    if value < 0 || value > section.size.to_i64() { fail .Malformed { what: ".debug_line address" } }
+    if section.has(elf.EXECUTE) { origins.insert(r.offset, home) }
+    else if !(section.name is ".debug_line_str" | ".debug_str") { fail .Unsupported { what: ".debug_line reference to ${section.name}" } }
+    program.put_u32_le(r.offset, value.to_u32())
+}
+
+pub fn patch_delta(mut program: Vec<u8>, file: elf.File, add: elf.Relocation, sub: elf.Relocation) fails { elf.Error } {
+    let (width, partner): (u32, elf.RelocationKind) = match add.kind {
+        .Add8 => (1, .Sub8),
+        .Add16 => (2, .Sub16),
+        _ => (4, .Sub32),
+    }
+    if sub.kind != partner || sub.section != add.section || sub.offset != add.offset {
+        fail .Malformed { what: "line delta without its matching SUB relocation" }
+    }
+    let a = file.symbols[add.symbol]
+    let b = file.symbols[sub.symbol]
+    let .Section(home) = a.place else { fail .Malformed { what: "line delta between sections" } }
+    let section = file.sections[home]
+    if b.place != a.place || !section.has(elf.EXECUTE) || a.value.to_u64() > section.size || b.value.to_u64() > section.size {
+        fail .Malformed { what: "line delta between sections" }
+    }
+    let old: u64 = 0
+    for i in 0..width { old |= program[add.offset + i.to_u64()].to_u64() << (8 * i) }
+    let result = old.to_i64() + a.value.to_i64() + add.addend.to_i64() - b.value.to_i64() - sub.addend.to_i64()
+    if result < 0 || result >= (1u64 << (8 * width)).to_i64() { fail .Malformed { what: "line delta, which overflows its field" } }
+    for i in 0..width { program[add.offset + i.to_u64()] = (result.to_u64() >> (8 * i)).to_u8() }
+}
+
+pub fn Plan.source_lines(plan: Plan) -> Vec<u8> fails { Error } {
+    let out: Vec<u8> = []
+    let rows: u64 = 0
+    let files: u64 = 0
+    for unit in plan.units {
+        let raw = unit.read_lines() catch { error => fail Error.File { path: unit.path.clone(), error } }
+        let map = unit.settle_lines(raw) catch { error => fail Error.File { path: unit.path.clone(), error } }
+        if map.is_empty() { continue }
+        rows += map.rows.len()
+        files += 1 + map.paths.len()
+        if rows > dwarf.MAX_ROWS || files > dwarf.MAX_FILES { fail .Unplaceable { why: "the linked line table is too large" } }
+        let _ = map.write(mut out)
+    }
+    out
+}
+
+priv fn Unit.settle_lines(unit: Unit, raw: dwarf.SourceMap) -> dwarf.SourceMap fails { elf.Error } {
+    let map = dwarf.SourceMap {}
+    let files = Map.new<str, u64>()
+    for row in raw.rows {
+        if row.section == 0 { fail .Malformed { what: "line sequence without an address relocation" } }
+        if unit.groups[row.section] is .None { continue }
+        if row.end.to_u64() > unit.file.sections[row.section].size { fail .Malformed { what: "source range beyond its section" } }
+        let start = unit.address_of(row.section, row.start.to_u64())
+        let end = unit.address_of(row.section, row.end.to_u64())
+        let path = raw.paths[row.at.file]
+        let file = files.lookup(path) ?? map.paths.len()
+        if file == map.paths.len() {
+            files.insert(path.clone(), file)
+            map.paths.push(path.clone())
+        }
+        if start != end { map.rows.push(dwarf.Row { start, end, at: dwarf.Location { file, ..row.at } }) }
+    }
+    map
+}

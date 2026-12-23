@@ -1,0 +1,43 @@
+namespace link
+
+pub fn Plan.map(plan: Plan) -> str fails { Error } {
+    let out = std.text.Builder.new()
+    if plan.target.entry() is .Some(name) { out.push_line("entry ${rv.hex(plan.entry_point()?)} $name") }
+    for reason in plan.extracted { out.push_line("extract $reason") }
+    for section in plan.discarded { out.push_line("discard $section") }
+    if plan.target is .Board(b) { plan.push_usage(mut out, b) }
+    for block in plan.blocks {
+        let load = if block.physical != block.address { " load ${rv.hex(block.physical)}" } else { "" }
+        out.push_line("${rv.hex(block.address)} ${block.group.name()} size ${block.size} align ${block.align}$load")
+        plan.push_contributions(mut out, block)
+    }
+    for symbol in plan.output_symbols()? {
+        if symbol.name == "" || symbol.name.starts_with(".L") || symbol.is_mapping() { continue }
+        out.push_line("${rv.hex(symbol.value)} ${symbol.binding.name()} ${symbol.name}")
+    }
+    out.finish()
+}
+
+priv fn Plan.push_usage(plan: Plan, mut out: std.text.Builder, b: board.Board) {
+    let data = plan.block(.Data)
+    let heap = elf.align_up(plan.block(.Bss).end(), 16)
+    let flash = data.physical.to_u64() + data.size - b.flash.base.to_u64()
+    let free = b.stack_base().to_u64() - heap
+    out.push_line("flash $flash/${b.flash.size} bytes")
+    out.push_line("ram static ${heap - b.ram.base.to_u64()} heap $free stack ${b.stack} bytes")
+}
+
+priv fn Plan.push_contributions(plan: Plan, mut out: std.text.Builder, block: Block) {
+    let cursor = block.address.to_u64()
+    for unit in plan.units {
+        for j in 0..unit.groups.len() {
+            let section = unit.file.sections[j]
+            if unit.groups[j] != .Some(block.group) || section.size == 0 { continue }
+            let start = unit.starts[j].to_u64()
+            if start > cursor { out.push_line("  ${rv.hex(cursor.to_u32())} padding ${start - cursor}") }
+            let size = unit.settled_size(j)
+            out.push_line("  ${rv.hex(unit.starts[j])} ${unit.path} ${section.name} size $size")
+            cursor = start + size
+        }
+    }
+}

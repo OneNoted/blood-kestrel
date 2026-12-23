@@ -1,0 +1,77 @@
+namespace board
+
+pub const MAX_SIZE: u64 = 16_777_216
+
+@derive(Copy, Eq)
+pub struct Bank {
+    pub base: u32
+    pub size: u32
+}
+
+pub struct Board {
+    pub flash: Bank
+    pub ram: Bank
+    pub stack: u32
+    pub entry: str
+}
+
+pub fn Bank.end(b: Bank) -> u64 { b.base.to_u64() + b.size.to_u64() }
+
+pub fn Bank.holds(b: Bank, address: u32, size: u64) -> bool { address >= b.base && address.to_u64() + size <= b.end() }
+
+pub fn Bank.overlaps(a: Bank, b: Bank) -> bool { a.base.to_u64() < b.end() && b.base.to_u64() < a.end() }
+
+pub fn Board.stack_base(b: Board) -> u32 { b.ram.base + (b.ram.size - b.stack) }
+
+priv fn capacity(text: str) -> u32 fails { script.Error } {
+    let (digits, factor): (str, u64) = if text.ends_with("K") { (text[..text.len() - 1].trim(), 1024) }
+                                       else if text.ends_with("M") { (text[..text.len() - 1].trim(), 1_048_576) }
+                                       else { (text.clone(), 1) }
+    let size = script.number(digits)?.to_u64() * factor
+    if size == 0 || size > MAX_SIZE { fail script.bad("expected a size from 1 byte to 16 MiB") }
+    size.to_u32()
+}
+
+priv fn bank(s: script.Statement, align: u32) -> Bank fails { script.Error } {
+    s.expect(2)?
+    let b = Bank { base: script.number(s.operands[0])?, size: capacity(s.operands[1])? }
+    if b.base % align != 0 || b.size % align != 0 { fail script.bad("${s.name} base and size must be multiples of $align") }
+    if b.end() > std.u32.MAX_U64 { fail script.bad("the end of ${s.name} must fit a 32-bit pointer") }
+    if overlaps_device(b.base, b.size.to_u64()) { fail script.bad("${s.name} overlaps the devices") }
+    b
+}
+
+pub fn Board.parse(source: str) -> Board fails { script.Error } {
+    let flash: Option<Bank> = .None
+    let ram: Option<Bank> = .None
+    let stack: Option<u32> = .None
+    let entry: Option<str> = .None
+    for line in script.parse_lines(source)? {
+        let s = line.statement
+        try {
+            match s.name {
+                "flash" if flash is .None => flash = .Some(bank(s, 4)?),
+                "ram" if ram is .None => ram = .Some(bank(s, 16)?),
+                "stack" if stack is .None => {
+                    s.expect(1)?
+                    let size = capacity(s.operands[0])?
+                    if size % 16 != 0 { fail script.bad("stack must be a multiple of 16 bytes") }
+                    stack = .Some(size)
+                },
+                "entry" if entry is .None => {
+                    s.expect(1)?
+                    script.check_name(s.operands[0])?
+                    entry = .Some(s.operands[0].clone())
+                },
+                _ => fail script.bad("unknown or repeated setting '${s.name}'"),
+            }
+        } catch { e => fail e.on_line(line.number) }
+    }
+    let (.Some(flash), .Some(ram), .Some(stack), .Some(entry)) = (flash, ram, stack, entry) else {
+        fail script.bad("a board needs flash, ram, stack and entry")
+    }
+    if stack > ram.size { fail script.bad("the stack exceeds RAM") }
+    if flash.size.to_u64() + ram.size.to_u64() > MAX_SIZE { fail script.bad("flash and RAM exceed 16 MiB together") }
+    if flash.overlaps(ram) { fail script.bad("flash and RAM overlap") }
+    Board { flash, ram, stack, entry: entry.clone() }
+}

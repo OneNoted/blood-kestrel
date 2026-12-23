@@ -1,0 +1,60 @@
+namespace link
+
+priv struct Request {
+    origin: str
+    symbol: str
+}
+
+pub struct Selection {
+    pub units: Vec<Unit> = []
+    pub extracted: Vec<str> = []
+    priv wanted: Vec<Request> = []
+    priv candidates: Vec<Unit> = []
+    priv providers: Map<str, u64> = Map.new()
+    priv defined: Set<str> = Set.new()
+}
+
+pub fn select(inputs: Vec<Input>, entry: Option<str>, keep: Vec<str>) -> Selection fails { Error } {
+    let s = Selection {}
+    if entry is .Some(symbol) { s.wanted.push(Request { origin: "entry", symbol: symbol.clone() }) }
+    for symbol in keep { s.wanted.push(Request { origin: "keep", symbol: symbol.clone() }) }
+    for input in inputs {
+        try {
+            if ar.is_archive(input.bytes) || input.bytes.view_of().starts_with(ar.THIN_MAGIC) { s.catalog(input)? }
+            else { s.include(Unit.read(input.path, input.bytes.clone())?) }
+        } catch { error => fail Error.File { path: input.path.clone(), error } }
+    }
+    let i: u64 = 0
+    while i < s.wanted.len() {
+        let request = s.wanted[i].clone()
+        i += 1
+        if s.defined.contains(request.symbol) { continue }
+        if s.providers.lookup(request.symbol) is .Some(member) {
+            let unit = s.candidates[member].clone()
+            s.extracted.push("${request.origin} needs ${request.symbol} from ${unit.path}")
+            s.include(unit)
+        }
+    }
+    if s.units.is_empty() { fail .Unplaceable { why: "nothing to link: give an object, or an entry that an archive defines" } }
+    s
+}
+
+priv fn Selection.include(mut s: Selection, move unit: Unit) {
+    for symbol in unit.file.symbols {
+        if symbol.is_exported() { let _ = s.defined.insert(symbol.name.clone()) }
+        else if symbol.binding == .Global { s.wanted.push(Request { origin: unit.path.clone(), symbol: symbol.name.clone() }) }
+    }
+    s.units.push(unit)
+}
+
+priv fn Selection.catalog(mut s: Selection, input: Input) fails { elf.Error } {
+    for member in ar.members(input.bytes)? {
+        let unit = Unit.read("${input.path}(${member.name})", member.contents(input.bytes).to_vec())?
+        for symbol in unit.file.symbols {
+            if symbol.is_exported() && !s.providers.contains(symbol.name) {
+                s.providers.insert(symbol.name.clone(), s.candidates.len())
+            }
+        }
+        s.candidates.push(unit)
+    }
+}

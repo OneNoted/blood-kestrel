@@ -1,0 +1,198 @@
+namespace image
+
+priv fn decode_record(text: str, prefix: u64, residue: u8) -> Vec<u8> fails { Error } {
+    if text.len() <= prefix || text.len() > 521 { fail .Invalid { why: "invalid record length" } }
+    let bytes = std.enc.hex_decode_vec(text[prefix..].clone()) ?? fail Error.Invalid { why: "expected pairs of hexadecimal digits" }
+    if checksum(bytes) != residue { fail .Invalid { why: "record checksum mismatch" } }
+    bytes
+}
+
+priv fn checksum(bytes: [u8]) -> u8 {
+    let sum: u8 = 0
+    for b in bytes { sum = sum.wrapping_add(b) }
+    sum
+}
+
+priv fn big_endian(bytes: [u8]) -> u32 {
+    let value: u32 = 0
+    for b in bytes { value = (value << 8) | b.to_u32() }
+    value
+}
+
+priv fn push_record(mut out: Vec<u8>, mark: str, move bytes: Vec<u8>, residue: u8) {
+    bytes.push(residue.wrapping_sub(checksum(bytes)))
+    out.push_str(mark)
+    for b in bytes { out.push_hex(b.to_u64(), 2, .Upper) }
+    out.push_str("\r\n")
+}
+
+priv fn Image.start_at(mut image: Image, entry: u32) fails { Error } {
+    if image.entry is .Some(_) { fail .Invalid { why: "duplicate start address" } }
+    image.entry = .Some(entry)
+}
+
+priv struct Intel {
+    base: u32 = 0
+    is_finished: bool = false
+    image: Image = Image {}
+}
+
+pub fn read_intel(source: str, first_line: u64) -> Image fails { Error } {
+    let state = Intel {}
+    let line = first_line
+    for text in source.split("\n") {
+        line += 1
+        if text.trim() == "" { continue }
+        state.record(text.trim()) catch { e => fail Error.Record { format: "Intel HEX", line, why: "$e" } }
+    }
+    if !state.is_finished { fail .Invalid { why: "missing Intel HEX end record" } }
+    state.image.finish()?
+    move state.image
+}
+
+priv fn Intel.record(mut state: Intel, text: str) fails { Error } {
+    if state.is_finished { fail .Invalid { why: "record after the end" } }
+    if !text.starts_with(":") { fail .Invalid { why: "expected an Intel HEX record" } }
+    let bytes = decode_record(text, 1, 0)?
+    if bytes.len() < 5 || bytes.len() != bytes[0].to_u64() + 5 { fail .Invalid { why: "incorrect byte count" } }
+    let data = bytes.view_of()[4..bytes.len() - 1]
+    let offset = big_endian(bytes.view_of()[1..3])
+    if bytes[3] != 0 && offset != 0 { fail .Invalid { why: "unexpected address in a control record" } }
+    match (bytes[3], data.len()) {
+        (0, size) => {
+            if offset.to_u64() + size > 65_536 { fail .Invalid { why: "data crosses a 64 KiB window" } }
+            let address = state.base.checked_add(offset) ?? fail Error.Invalid { why: "payload exceeds 32-bit addresses" }
+            state.image.add(address, data)?
+        },
+        (1, 0) => state.is_finished = true,
+        (2, 2) => state.base = big_endian(data) << 4,
+        (4, 2) => state.base = big_endian(data) << 16,
+        (3, 4) => state.image.start_at((big_endian(data[..2]) << 4) + big_endian(data[2..]))?,
+        (5, 4) => state.image.start_at(big_endian(data))?,
+        (kind, size) => fail .Invalid { why: "unsupported record type $kind with $size bytes" },
+    }
+}
+
+priv fn intel_record(kind: u8, offset: u32, data: [u8]) -> Vec<u8> {
+    let bytes: Vec<u8> = [data.len().to_u8()]
+    bytes.push_u16_be(offset.to_u16())
+    bytes.push(kind)
+    bytes.push_bytes(data)
+    bytes
+}
+
+pub fn Image.to_intel(image: Image) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let window: u32 = 0
+    for r in image.ranges {
+        let done: u64 = 0
+        while done < r.data.len() {
+            let address = r.address + done.to_u32()
+            let offset = address & 0xffff
+            if address >> 16 != window {
+                window = address >> 16
+                push_record(mut out, ":", intel_record(4, 0, [(window >> 8).to_u8(), window.to_u8()]), 0)
+            }
+            let size = std.num.min(std.num.min(RECORD_SIZE, r.data.len() - done), 65_536 - offset.to_u64())
+            push_record(mut out, ":", intel_record(0, offset, r.data.view_of()[done..done + size]), 0)
+            done += size
+        }
+    }
+    if image.entry is .Some(entry) {
+        let field: Vec<u8> = []
+        field.push_u32_be(entry)
+        push_record(mut out, ":", intel_record(5, 0, field), 0)
+    }
+    push_record(mut out, ":", intel_record(1, 0, []), 0)
+    out
+}
+
+priv struct Motorola {
+    records: u32 = 0
+    width: Option<u64> = .None
+    has_header: bool = false
+    is_counted: bool = false
+    image: Image = Image {}
+}
+
+pub fn read_motorola(source: str, first_line: u64) -> Image fails { Error } {
+    let state = Motorola {}
+    let line = first_line
+    for text in source.split("\n") {
+        line += 1
+        if text.trim() == "" { continue }
+        state.record(text.trim()) catch { e => fail Error.Record { format: "S-record", line, why: "$e" } }
+    }
+    if state.image.entry is .None { fail .Invalid { why: "missing S-record termination" } }
+    state.image.finish()?
+    move state.image
+}
+
+priv fn Motorola.record(mut state: Motorola, text: str) fails { Error } {
+    if state.image.entry is .Some(_) { fail .Invalid { why: "record after termination" } }
+    if text.len() < 2 || !text.starts_with("S") { fail .Invalid { why: "expected an S-record" } }
+    let kind = text.byte(1)
+    let width: u64 = match kind {
+        '0' | '1' | '5' | '9' => 2,
+        '2' | '6' | '8' => 3,
+        '3' | '7' => 4,
+        _ => fail .Invalid { why: "unknown S-record type" },
+    }
+    let bytes = decode_record(text, 2, 255)?
+    if bytes.len() < width + 2 || bytes.len() != bytes[0].to_u64() + 1 { fail .Invalid { why: "incorrect byte count" } }
+    let address = big_endian(bytes.view_of()[1..1 + width])
+    let data = bytes.view_of()[1 + width..bytes.len() - 1]
+    match kind {
+        '0' => {
+            if address != 0 || state.has_header || state.records != 0 { fail .Invalid { why: "misplaced header" } }
+            state.has_header = true
+        },
+        '1' | '2' | '3' => {
+            if state.is_counted { fail .Invalid { why: "data after the record count" } }
+            if state.width is .Some(first) && first != width { fail .Invalid { why: "mixed address widths" } }
+            if address.to_u64() + data.len() > 1u64 << (8 * width) { fail .Invalid { why: "record exceeds its address width" } }
+            state.width = .Some(width)
+            state.records += 1
+            state.image.add(address, data)?
+        },
+        _ => {
+            if !data.is_empty() || state.records == 0 { fail .Invalid { why: "misplaced control record" } }
+            if kind is '5' | '6' {
+                if state.is_counted || address != state.records { fail .Invalid { why: "incorrect or repeated record count" } }
+                state.is_counted = true
+                return
+            }
+            if state.width != .Some(width) { fail .Invalid { why: "termination width differs from the data" } }
+            state.image.start_at(address)?
+        },
+    }
+}
+
+priv fn motorola_record(address: u32, width: u64, data: [u8]) -> Vec<u8> {
+    let bytes: Vec<u8> = [(width + 1 + data.len()).to_u8()]
+    let field: Vec<u8> = []
+    field.push_u32_be(address)
+    bytes.push_bytes(field.view_of()[4 - width..])
+    bytes.push_bytes(data)
+    bytes
+}
+
+pub fn Image.to_motorola(image: Image) -> Vec<u8> fails { Error } {
+    let entry = image.entry ?? fail Error.Invalid { why: "S-records need a start address" }
+    let out: Vec<u8> = []
+    push_record(mut out, "S0", motorola_record(0, 2, []), 255)
+    let count: u32 = 0
+    for r in image.ranges {
+        let done: u64 = 0
+        while done < r.data.len() {
+            let size = std.num.min(RECORD_SIZE, r.data.len() - done)
+            push_record(mut out, "S3", motorola_record(r.address + done.to_u32(), 4, r.data.view_of()[done..done + size]), 255)
+            count += 1
+            done += size
+        }
+    }
+    if count < 65_536 { push_record(mut out, "S5", motorola_record(count, 2, []), 255) }
+    else { push_record(mut out, "S6", motorola_record(count, 3, []), 255) }
+    push_record(mut out, "S7", motorola_record(entry, 4, []), 255)
+    out
+}

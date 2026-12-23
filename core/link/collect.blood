@@ -1,0 +1,78 @@
+namespace link
+
+@derive(Copy)
+priv struct Node {
+    unit: u64
+    section: u64
+    is_weak: bool = false
+}
+
+priv struct Reach {
+    marked: Vec<Vec<bool>>
+    targets: Vec<Vec<Vec<u64>>>
+    queue: Vec<Node> = []
+}
+
+pub fn discard_unreachable(mut units: Vec<Unit>, entry: Option<str>, keep: Vec<str>) -> Vec<str> fails { Error } {
+    let exports = export_nodes(units)?
+    let reach = Reach { marked: [[false for _ in unit.groups] for unit in units], targets: [targets(unit) for unit in units] }
+    if entry is .Some(symbol) { reach.mark(exports.lookup(symbol) ?? fail Error.MissingRoot { symbol: symbol.clone() }) }
+    for symbol in keep { reach.mark(exports.lookup(symbol) ?? fail Error.MissingRoot { symbol: symbol.clone() }) }
+    for i in 0..units.len() {
+        for j in 0..units[i].groups.len() {
+            if units[i].file.sections[j].has(elf.RETAIN | elf.ALLOCATE) { reach.mark(Node { unit: i, section: j }) }
+        }
+    }
+    let next: u64 = 0
+    while next < reach.queue.len() {
+        let node = reach.queue[next]
+        next += 1
+        for target in reach.targets[node.unit][node.section].clone() {
+            let symbol = units[node.unit].file.symbols[target]
+            if symbol.binding != .Local {
+                if exports.lookup(symbol.name) is .Some(home) { reach.mark(home) }
+            } else if symbol.place is .Section(section) { reach.mark(Node { unit: node.unit, section }) }
+        }
+    }
+    let discarded: Vec<str> = []
+    for i in 0..units.len() {
+        for j in 0..units[i].groups.len() {
+            if units[i].groups[j] is .None || reach.marked[i][j] { continue }
+            let section = units[i].file.sections[j]
+            if section.size > 0 { discarded.push("${units[i].path} ${section.name} size ${section.size}") }
+            units[i].groups[j] = .None
+        }
+    }
+    discarded
+}
+
+priv fn targets(unit: Unit) -> Vec<Vec<u64>> {
+    let targets: Vec<Vec<u64>> = [[] for _ in unit.groups]
+    for r in unit.file.relocations {
+        if !(r.kind is .None | .Relax) && r.symbol != 0 { targets[r.section].push(r.symbol) }
+    }
+    targets
+}
+
+priv fn Reach.mark(mut reach: Reach, node: Node) {
+    if reach.marked[node.unit][node.section] { return }
+    reach.marked[node.unit][node.section] = true
+    reach.queue.push(node)
+}
+
+priv fn export_nodes(units: Vec<Unit>) -> Map<str, Node> fails { Error } {
+    let exports = Map.new<str, Node>()
+    for i in 0..units.len() {
+        for symbol in units[i].file.symbols {
+            if !symbol.is_exported() { continue }
+            let section = if symbol.place is .Section(home) { home } else { 0 }
+            let node = Node { unit: i, section, is_weak: symbol.binding == .Weak }
+            if exports.lookup(symbol.name) is .Some(first) {
+                if node.is_weak { continue }
+                if !first.is_weak { fail .Duplicate { path: units[i].path.clone(), symbol: symbol.name.clone() } }
+            }
+            exports.insert(symbol.name.clone(), node)
+        }
+    }
+    exports
+}

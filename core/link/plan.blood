@@ -1,0 +1,178 @@
+namespace link
+
+pub const DEFAULT_BASE: u32 = 0x8000_0000
+pub const DEFAULT_ENTRY: str = "_start"
+priv const MAX_IMAGE: u64 = 16_777_216
+priv const ADDRESS_END: u64 = 0x1_0000_0000
+
+pub struct Options {
+    pub collect: bool = false
+    pub debug_lines: bool = false
+    pub keep: Vec<str> = []
+}
+
+pub enum Target {
+    Base { address: u32, entry: Option<str> }
+    Board(board.Board)
+}
+
+@derive(Copy)
+pub struct Block {
+    pub group: elf.Group
+    pub address: u32 = 0
+    pub physical: u32 = 0
+    pub size: u64 = 0
+    pub align: u64 = 1
+}
+
+pub struct Plan {
+    pub target: Target
+    pub units: Vec<Unit>
+    pub blocks: [Block; 4]
+    pub definitions: Vec<elf.Symbol> = []
+    pub extracted: Vec<str>
+    pub discarded: Vec<str> = []
+    pub has_debug_lines: bool
+    priv definition_index: Map<str, u64> = Map.new()
+}
+
+pub fn Block.end(b: Block) -> u64 { b.address.to_u64() + b.size }
+
+pub fn Target.base(target: Target) -> u32 {
+    match target { .Base { address, .. } => address, .Board(b) => b.flash.base }
+}
+
+pub fn Target.entry(target: Target) -> Option<str> {
+    match target { .Base { entry, .. } => entry.clone(), .Board(b) => .Some(b.entry.clone()) }
+}
+
+pub fn plan(inputs: Vec<Input>, move target: Target, options: Options) -> Plan fails { Error } {
+    let entry = target.entry()
+    if target.base() % 4 != 0 { fail .Unplaceable { why: "the base address must be a multiple of 4" } }
+    if options.collect && entry is .None && options.keep.is_empty() {
+        fail .Unplaceable { why: "collecting sections needs an entry or a symbol to keep" }
+    }
+    let selection = select(inputs, entry, options.keep)?
+    let plan = Plan {
+        target, units: move selection.units, extracted: move selection.extracted, has_debug_lines: options.debug_lines
+        blocks: [Block { group: .Text }, Block { group: .Rodata }, Block { group: .Data }, Block { group: .Bss }]
+    }
+    if options.collect { plan.discarded = discard_unreachable(mut plan.units, entry, options.keep)? }
+    for unit in mut plan.units {
+        unit.pads = find_pads(unit.file, unit.groups) catch { error => fail Error.File { path: unit.path.clone(), error } }
+    }
+    plan.place()?
+    plan.bind()?
+    for symbol in options.keep {
+        if plan.definition(symbol) is .None { fail .MissingRoot { symbol: symbol.clone() } }
+    }
+    plan.define_boundaries()?
+    if entry is .Some(_) { let _ = plan.entry_point()? }
+    plan
+}
+
+pub fn Plan.is_compact(plan: Plan) -> bool { plan.units.any { unit => unit.file.is_compact() } }
+
+pub fn Plan.block(plan: Plan, group: elf.Group) -> Block { plan.blocks[group.index()] }
+
+pub fn Plan.definition(plan: Plan, name: str) -> Option<elf.Symbol> {
+    match plan.definition_index.lookup(name) { .Some(i) => plan.definitions.get_cloned(i), .None => .None }
+}
+
+pub fn Plan.entry_point(plan: Plan) -> u32 fails { Error } {
+    let name = plan.target.entry() ?? DEFAULT_ENTRY
+    let width: u32 = if plan.is_compact() { 2 } else { 4 }
+    if plan.definition(name) is .Some(symbol) {
+        let is_code = symbol.place == .Section(elf.Group.Text.index() + 1)
+        let end = symbol.value.to_u64() + width.to_u64()
+        if is_code && symbol.value % width == 0 && end <= plan.block(.Text).end() { return symbol.value }
+    }
+    fail .Entry { symbol: name }
+}
+
+priv fn Plan.place(mut plan: Plan) fails { Error } {
+    let start = plan.target.base().to_u64()
+    let text_end = plan.place_block(.Text, start)?
+    let fixed_end = plan.place_block(.Rodata, text_end)?
+    match plan.target {
+        .Base { .. } => {
+            let end = plan.place_block(.Bss, plan.place_block(.Data, fixed_end)?)?
+            if end - start > MAX_IMAGE { fail .Unplaceable { why: "the linked image exceeds 16 MiB" } }
+        },
+        .Board(b) => {
+            let _ = plan.place_block(.Bss, plan.place_block(.Data, b.ram.base.to_u64())?)?
+            let data = plan.block(.Data)
+            let packed = if plan.block(.Rodata).size > 0 { fixed_end } else { text_end }
+            let load = if data.size > 0 { elf.align_up(packed, data.align) } else { packed }
+            if load + data.size > b.flash.end() { fail .Overflow { bank: "flash", by: load + data.size - b.flash.end() } }
+            plan.blocks[elf.Group.Data.index()].physical = load.to_u32()
+        },
+    }
+}
+
+priv fn Plan.place_block(mut plan: Plan, group: elf.Group, cursor: u64) -> u64 fails { Error } {
+    let align: u64 = if group == .Text { 4 } else { 1 }
+    for unit in plan.units {
+        for j in 0..unit.groups.len() {
+            if unit.groups[j] == .Some(group) { align = std.num.max(align, unit.file.sections[j].align) }
+        }
+    }
+    let start = elf.align_up(cursor, align)
+    let end = start
+    for unit in mut plan.units {
+        for j in 0..unit.groups.len() {
+            if unit.groups[j] != .Some(group) { continue }
+            end = elf.align_up(end, std.num.max(unit.file.sections[j].align, 1))
+            unit.starts[j] = end.to_u32()
+            end += unit.settled_size(j)
+            if end > ADDRESS_END { fail .Unplaceable { why: "the linked image exceeds 32-bit addresses" } }
+        }
+    }
+    plan.blocks[group.index()] = Block { group, address: start.to_u32(), physical: start.to_u32(), size: end - start, align }
+    end
+}
+
+priv fn Plan.define(mut plan: Plan, move symbol: elf.Symbol) {
+    plan.definition_index.insert(symbol.name.clone(), plan.definitions.len())
+    plan.definitions.push(symbol)
+}
+
+priv fn Plan.bind(mut plan: Plan) fails { Error } {
+    let placed: Vec<(str, elf.Symbol)> = []
+    for unit in plan.units {
+        for symbol in unit.file.symbols {
+            if !symbol.is_exported() || (symbol.place is .Section(home) && unit.groups[home] is .None) { continue }
+            let value = unit.place_symbol(symbol) catch { error => fail Error.File { path: unit.path.clone(), error } }
+            placed.push((unit.path.clone(), value))
+        }
+    }
+    for (path, symbol) in move placed {
+        match plan.definition_index.lookup(symbol.name) {
+            .None => plan.define(symbol),
+            .Some(first) if symbol.binding == .Global => {
+                if plan.definitions[first].binding == .Global { fail .Duplicate { path, symbol: symbol.name.clone() } }
+                plan.definitions[first] = symbol
+            },
+            .Some(_) => (),
+        }
+    }
+}
+
+priv fn Plan.define_boundaries(mut plan: Plan) fails { Error } {
+    let .Board(b) = plan.target.clone() else { return }
+    let data = plan.block(.Data)
+    let bss = plan.block(.Bss)
+    let top = b.ram.end().to_u32()
+    let stack = b.stack_base()
+    let heap = elf.align_up(bss.end(), 16)
+    if heap > stack.to_u64() { fail .Overflow { bank: "RAM", by: heap - stack.to_u64() } }
+    for (name, value) in [
+        ("__flash_end", data.physical + data.size.to_u32()), ("__data_load", data.physical),
+        ("__data_start", data.address), ("__data_end", data.end().to_u32()),
+        ("__bss_start", bss.address), ("__bss_end", bss.end().to_u32()),
+        ("__heap_start", heap.to_u32()), ("__heap_end", stack), ("__stack_limit", stack), ("__stack_top", top),
+    ] {
+        if plan.definition_index.contains(name) { fail .Reserved { symbol: name.clone() } }
+        plan.define(elf.Symbol { name: name.clone(), value, place: .Absolute, binding: .Global })
+    }
+}

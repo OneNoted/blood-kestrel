@@ -1,0 +1,44 @@
+namespace link
+
+pub fn Plan.executable(plan: Plan) -> Vec<u8> fails { Error } {
+    let w = elf.Writer { kind: .Executable, entry: plan.entry_point()?, compact: plan.is_compact() }
+    let image = plan.image()?
+    for block in plan.blocks { w.sections.push(plan.output_section(block, image)) }
+    let extensions = rv.Extensions { compact: plan.is_compact() }
+    for unit in plan.units {
+        unit.file.extensions(mut extensions) catch { error => fail Error.File { path: unit.path.clone(), error } }
+    }
+    w.sections.push(elf.attributes_section(extensions))
+    if plan.has_debug_lines {
+        let lines = plan.source_lines()?
+        if !lines.is_empty() { w.sections.push(elf.NewSection { name: ".debug_line", data: lines }) }
+    }
+    w.add_symbols(plan.output_symbols()?)
+    w.finish()
+}
+
+priv fn Plan.output_section(plan: Plan, block: Block, image: Vec<u8>) -> elf.NewSection {
+    let section = elf.NewSection {
+        name: block.group.name(), kind: block.group.kind(), flags: block.group.flags()
+        address: block.address, load: .Some(block.physical), align: block.align, reserve: block.size
+    }
+    if block.group != .Bss && block.size > 0 {
+        let start = (block.physical - plan.target.base()).to_u64()
+        section.data = image.slice(start, start + block.size)
+    }
+    section
+}
+
+pub fn Plan.output_symbols(plan: Plan) -> Vec<elf.Symbol> fails { Error } {
+    let symbols: Vec<elf.Symbol> = [elf.Symbol { name: "" }]
+    for unit in plan.units {
+        for symbol in unit.file.symbols {
+            if symbol.binding != .Local || symbol.name == "" { continue }
+            let .Section(home) = symbol.place else { continue }
+            if unit.groups[home] is .None { continue }
+            symbols.push(unit.place_symbol(symbol) catch { error => fail Error.File { path: unit.path.clone(), error } })
+        }
+    }
+    symbols.append_cloned(plan.definitions)
+    symbols
+}

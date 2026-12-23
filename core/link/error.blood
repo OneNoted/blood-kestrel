@@ -1,0 +1,43 @@
+namespace link
+
+pub enum Error {
+    File { path: str, error: elf.Error }
+    Duplicate { path: str, symbol: str }
+    MissingRoot { symbol: str }
+    Reserved { symbol: str }
+    Entry { symbol: str }
+    Relocation { path: str, place: str, problem: Problem }
+    Overflow { bank: str, by: u64 }
+    Unplaceable { why: str }
+}
+
+pub enum Problem {
+    Undefined { symbol: str }
+    OutOfRange(rv.OutOfRange)
+    Invalid { why: str }
+}
+
+impl std.Show for Error {
+    fn show(e: Error, mut out: str) {
+        match e {
+            .File { path, error } => out.push("$path: $error"),
+            .Duplicate { path, symbol } => out.push("$path: duplicate strong definition '$symbol'"),
+            .MissingRoot { symbol } => out.push("missing link root '$symbol'"),
+            .Reserved { symbol } => out.push("'$symbol' is reserved for the board but already defined"),
+            .Entry { symbol } => out.push("entry '$symbol' is missing, not global or not in executable memory"),
+            .Relocation { path, place, problem } => out.push("$path: $place: $problem"),
+            .Overflow { bank, by } => out.push("$bank overflow by $by bytes"),
+            .Unplaceable { why } => out.push(why),
+        }
+    }
+}
+
+impl std.Show for Problem {
+    fn show(p: Problem, mut out: str) {
+        match p {
+            .Undefined { symbol } => out.push("undefined symbol '$symbol'"),
+            .OutOfRange(e) => out.push("$e"),
+            .Invalid { why } => out.push(why),
+        }
+    }
+}

@@ -1,0 +1,96 @@
+namespace link
+
+@derive(Copy)
+priv struct Pad {
+    start: u64
+    size: u64
+    keep: u64 = 0
+    removed: u64 = 0
+}
+
+priv fn Pad.end(p: Pad) -> u64 { p.start + p.size }
+
+pub fn find_pads(file: elf.File, groups: Vec<Option<elf.Group>>) -> Vec<Vec<Pad>> fails { elf.Error } {
+    let pads: Vec<Vec<Pad>> = [[] for _ in file.sections]
+    for r in file.relocations {
+        if r.kind != .Align || groups[r.section] is .None { continue }
+        if groups[r.section] != .Some(.Text) || r.symbol != 0 || r.addend <= 0 || r.addend >= 65_536 {
+            fail .Malformed { what: "R_RISCV_ALIGN at ${file.sections[r.section].name}+${r.offset}" }
+        }
+        pads[r.section].push(Pad { start: r.offset, size: r.addend.to_u64() })
+    }
+    for i in 0..pads.len() {
+        if !pads[i].is_empty() { settle_pads(mut pads[i], file.contents(file.sections[i]), file.sections[i], file.is_compact())? }
+    }
+    pads
+}
+
+priv fn settle_pads(mut pads: Vec<Pad>, code: [u8], section: elf.Section, compact: bool) fails { elf.Error } {
+    pads.sort_by_key { p => p.start }
+    let last: u64 = 0
+    let removed: u64 = 0
+    for p in mut pads {
+        if p.start < last || p.end() > code.len() { fail .Malformed { what: "overlapping alignment pads" } }
+        let align: u64 = 1
+        while align <= p.size { align *= 2 }
+        let step = align - p.size
+        if align > section.align || (step != 4 && step != 2) { fail .Malformed { what: "alignment pad of ${p.size} bytes" } }
+        let start = p.start - removed
+        p.keep = elf.align_up(start, align) - start
+        if p.keep > p.size || p.keep % 2 != 0 || (!compact && p.keep % 4 != 0) {
+            fail .Malformed { what: "alignment pad at ${section.name}+${p.start}, which is too short" }
+        }
+        check_nops(code[p.start..p.end()], compact || step == 2)?
+        last = p.end()
+        removed += p.size - p.keep
+        p.removed = removed
+    }
+}
+
+priv fn check_nops(code: [u8], compact: bool) fails { elf.Error } {
+    let nop = rv.Compact.Nop
+    let at: u64 = 0
+    while at < code.len() {
+        if compact && at + 2 <= code.len() && std.bytes.load_u16_le(code, at) == nop.encode() { at += 2 }
+        else if at + 4 <= code.len() && std.bytes.load_u32_le(code, at) == nop.expand().encode() { at += 4 }
+        else { fail .Malformed { what: "alignment pad, which holds more than NOPs" } }
+    }
+}
+
+priv fn pads_before(pads: [Pad], offset: u64) -> u64 {
+    let low: u64 = 0
+    let high = pads.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if pads[middle].start < offset { low = middle + 1 } else { high = middle }
+    }
+    low
+}
+
+priv fn settled_offset(pads: [Pad], offset: u64) -> u64 {
+    let count = pads_before(pads, offset)
+    if count == 0 { return offset }
+    let p = pads[count - 1]
+    if offset >= p.end() { return offset - p.removed }
+    p.end() - p.removed - p.keep + std.num.min(offset - p.start, p.keep)
+}
+
+priv fn overlaps_pad(pads: [Pad], offset: u64, size: u64) -> bool {
+    let count = pads_before(pads, offset + size)
+    count > 0 && offset < pads[count - 1].end()
+}
+
+priv fn push_settled(mut image: Vec<u8>, code: [u8], pads: [Pad]) {
+    let at: u64 = 0
+    for p in pads {
+        image.push_bytes(code[at..p.start])
+        if p.keep == p.size { image.push_bytes(code[p.start..p.end()]) } else { push_nops(mut image, p.keep) }
+        at = p.end()
+    }
+    image.push_bytes(code[at..])
+}
+
+priv fn push_nops(mut image: Vec<u8>, size: u64) {
+    for _ in 0..size / 4 { image.push_u32_le(rv.Compact.Nop.expand().encode()) }
+    if size % 4 != 0 { image.push_u16_le(rv.Compact.Nop.encode()) }
+}

@@ -1,0 +1,38 @@
+namespace image
+
+pub enum Error {
+    File(elf.Error)
+    Record { format: str, line: u64, why: str }
+    Invalid { why: str }
+    Overlap { address: u32 }
+    TooWide { base: u32 }
+    Mismatch { address: u32, difference: Difference }
+    EntryMismatch { expected: Option<u32>, actual: Option<u32> }
+}
+
+@derive(Copy, Eq)
+pub enum Difference { Missing, Unexpected, Value { expected: u8, actual: u8 } }
+
+impl std.Show for Error {
+    fn show(e: Error, mut out: str) {
+        match e {
+            .File(e) => out.push("$e"),
+            .Record { format, line, why } => out.push("$format line $line: $why"),
+            .Invalid { why } => out.push(why),
+            .Overlap { address } => out.push("two payloads overlap at ${rv.hex(address)}"),
+            .TooWide { base } => out.push("the image spans more than 16 MiB from ${rv.hex(base)}"),
+            .Mismatch { address, difference: .Missing } => out.push("missing byte at ${rv.hex(address)}"),
+            .Mismatch { address, difference: .Unexpected } => out.push("unexpected byte at ${rv.hex(address)}"),
+            .Mismatch { address, difference: .Value { expected, actual } } => {
+                out.push("byte at ${rv.hex(address)}: expected $expected, got $actual")
+            },
+            .EntryMismatch { expected, actual } => {
+                out.push("entry mismatch: expected ${entry_name(expected)}, got ${entry_name(actual)}")
+            },
+        }
+    }
+}
+
+pub fn entry_name(entry: Option<u32>) -> str {
+    match entry { .Some(address) => rv.hex(address), .None => "unspecified" }
+}

@@ -1,0 +1,60 @@
+namespace link
+
+pub struct Input {
+    pub path: str
+    pub bytes: Vec<u8>
+}
+
+pub struct Unit {
+    pub path: str
+    pub file: elf.File
+    pub groups: Vec<Option<elf.Group>>
+    pub starts: Vec<u32>
+    pub pads: Vec<Vec<Pad>> = []
+}
+
+priv const FOREIGN_FLAGS: u32 = 0x7c0
+
+pub fn Unit.read(path: str, move bytes: Vec<u8>) -> Unit fails { elf.Error } {
+    let file = elf.File.read(bytes)?
+    if file.kind != .Object { fail .Unsupported { what: "file, expected a relocatable object" } }
+    if file.flags > elf.COMPACT_CODE { fail .Unsupported { what: "object flags, expected soft-float ILP32" } }
+    let groups = [classify(s)? for s in file.sections]
+    Unit { path: path.clone(), starts: [0 for _ in groups], groups, file }
+}
+
+priv fn classify(s: elf.Section) -> Option<elf.Group> fails { elf.Error } {
+    if !s.is_allocated() { return .None }
+    let is_writable = s.has(elf.WRITE)
+    let is_code = s.has(elf.EXECUTE)
+    let is_plain = s.flags & FOREIGN_FLAGS == 0 && !(is_writable && is_code) && s.align <= asm.MAX_ALIGN
+    match s.kind {
+        .Nobits if is_plain && is_writable => .Some(.Bss),
+        .Progbits if is_plain => .Some(if is_code { .Text } else if is_writable { .Data } else { .Rodata }),
+        _ => fail .Unsupported { what: "section '${s.name}'" },
+    }
+}
+
+pub fn Unit.settled_size(unit: Unit, section: u64) -> u64 {
+    settled_offset(unit.pads[section], unit.file.sections[section].size)
+}
+
+pub fn Unit.address_of(unit: Unit, section: u64, offset: u64) -> u32 {
+    (unit.starts[section].to_u64() + settled_offset(unit.pads[section], offset)).to_u32()
+}
+
+pub fn Unit.place_symbol(unit: Unit, symbol: elf.Symbol) -> elf.Symbol fails { elf.Error } {
+    if symbol.place == .Absolute { return symbol.clone() }
+    let size = symbol.size.to_u64()
+    let offset = symbol.value.to_u64()
+    if symbol.place is .Section(home) && unit.groups[home] is .Some(group) && offset <= unit.file.sections[home].size {
+        let value = unit.address_of(home, offset)
+        let is_inside = size > 0 && offset + size <= unit.file.sections[home].size
+        let settled = if is_inside { unit.address_of(home, offset + size) - value } else { symbol.size }
+        return elf.Symbol {
+            name: symbol.name.clone(), value, size: settled, binding: symbol.binding, kind: symbol.kind
+            place: .Section(group.index() + 1)
+        }
+    }
+    fail .Unsupported { what: "place of symbol '${symbol.name}'" }
+}

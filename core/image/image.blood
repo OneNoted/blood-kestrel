@@ -1,0 +1,98 @@
+namespace image
+
+pub const MAX_SIZE: u64 = 16_777_216
+priv const MAX_RANGES: u64 = 65_536
+priv const RECORD_SIZE: u64 = 16
+
+pub struct Range {
+    pub address: u32
+    pub data: Vec<u8>
+}
+
+pub struct Image {
+    pub entry: Option<u32> = .None
+    pub ranges: Vec<Range> = []
+}
+
+pub fn Range.end(r: Range) -> u64 { r.address.to_u64() + r.data.len() }
+
+pub fn Image.size(image: Image) -> u64 { image.ranges.fold(0) { sum, r => sum + r.data.len() } }
+
+pub fn Image.add(mut image: Image, address: u32, data: [u8]) fails { Error } {
+    if data.is_empty() { return }
+    if address.to_u64() + data.len() > std.u32.MAX_U64 + 1 { fail .Invalid { why: "payload exceeds 32-bit addresses" } }
+    let count = image.ranges.len()
+    if count > 0 && image.ranges[count - 1].end() == address.to_u64() {
+        image.ranges[count - 1].data.push_bytes(data)
+        return
+    }
+    if count >= MAX_RANGES { fail .Invalid { why: "more than $MAX_RANGES separate ranges" } }
+    image.ranges.push(Range { address, data: data.to_vec() })
+}
+
+pub fn Image.finish(mut image: Image) fails { Error } {
+    if image.ranges.is_empty() { fail .Invalid { why: "the image holds no bytes" } }
+    let ranges = std.mem.replace(mut image.ranges, [])
+    ranges.sort_by_key { r => r.address }
+    let end: u64 = 0
+    for r in ranges {
+        if r.address.to_u64() < end { fail .Overlap { address: r.address } }
+        end = r.end()
+        image.add(r.address, r.data)?
+    }
+    if image.size() > MAX_SIZE { fail .Invalid { why: "the image exceeds 16 MiB" } }
+}
+
+pub fn Image.from_elf(file: elf.File) -> Image fails { Error } {
+    let image = Image { entry: .Some(file.entry) }
+    let segments = file.segments() catch { e => fail Error.File(e) }
+    for s in segments { image.add(s.physical, file.bytes.view_of()[s.offset..s.offset + s.file_size])? }
+    image.finish()?
+    image
+}
+
+pub fn Image.read(bytes: [u8]) -> Image fails { Error } {
+    let text = bytes.trim_ascii_start()
+    if !text.is_empty() && (text[0] == ':' || text[0] == 'S') {
+        let source = std.text.from_utf8_slice(text) ?? fail Error.Invalid { why: "expected ASCII records" }
+        let skipped = bytes[..bytes.len() - text.len()].count_byte('\n')
+        return if text[0] == ':' { read_intel(source, skipped)? } else { read_motorola(source, skipped)? }
+    }
+    let file = elf.File.read(bytes.to_vec()) catch { e => fail Error.File(e) }
+    if file.kind != .Executable { fail .Invalid { why: "expected an executable, Intel HEX or S-records" } }
+    Image.from_elf(file)?
+}
+
+pub fn Image.flatten(image: Image, base: u32, fill: u8) -> Vec<u8> fails { Error } {
+    let bytes: Vec<u8> = []
+    for r in image.ranges {
+        if r.address < base || r.end() - base.to_u64() > MAX_SIZE { fail .TooWide { base } }
+        bytes.resize_u8((r.address - base).to_u64(), fill)
+        bytes.push_bytes(r.data)
+    }
+    bytes
+}
+
+pub fn Image.describe(image: Image) -> str {
+    let out = "entry ${entry_name(image.entry)} bytes ${image.size()} ranges ${image.ranges.len()}\n"
+    for r in image.ranges { out.push("${rv.hex(r.address)}..${rv.hex((r.end() - 1).to_u32())} size ${r.data.len()}\n") }
+    out
+}
+
+pub fn compare(expected: Image, actual: Image) fails { Error } {
+    for i in 0..std.num.max(expected.ranges.len(), actual.ranges.len()) {
+        let .Some(a) = expected.ranges.get_view(i) else {
+            fail .Mismatch { address: actual.ranges[i].address, difference: .Unexpected }
+        }
+        let .Some(b) = actual.ranges.get_view(i) else { fail .Mismatch { address: a.address, difference: .Missing } }
+        if a.address < b.address { fail .Mismatch { address: a.address, difference: .Missing } }
+        if b.address < a.address { fail .Mismatch { address: b.address, difference: .Unexpected } }
+        let same = a.data.view_of().common_prefix_len(b.data)
+        let address = a.address.wrapping_add(same.to_u32())
+        if same == a.data.len() && same == b.data.len() { continue }
+        if same == a.data.len() { fail .Mismatch { address, difference: .Unexpected } }
+        if same == b.data.len() { fail .Mismatch { address, difference: .Missing } }
+        fail .Mismatch { address, difference: .Value { expected: a.data[same], actual: b.data[same] } }
+    }
+    if expected.entry != actual.entry { fail .EntryMismatch { expected: expected.entry, actual: actual.entry } }
+}

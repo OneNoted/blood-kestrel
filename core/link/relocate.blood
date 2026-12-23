@@ -1,0 +1,98 @@
+namespace link
+
+pub fn Plan.image(plan: Plan) -> Vec<u8> fails { Error } {
+    let image = plan.contents()
+    for unit in plan.units {
+        let anchors = unit.high_parts()?
+        for r in unit.file.relocations {
+            if r.kind.is_hint() || unit.groups[r.section] is .None { continue }
+            plan.relocate(mut image, unit, anchors, r) catch { problem => fail unit.locate_problem(r, problem) }
+        }
+    }
+    image
+}
+
+priv fn Plan.offset_of(plan: Plan, group: elf.Group, address: u32) -> u64 {
+    let block = plan.block(group)
+    (block.physical - plan.target.base() + (address - block.address)).to_u64()
+}
+
+priv fn Plan.contents(plan: Plan) -> Vec<u8> {
+    let image: Vec<u8> = []
+    for group in [elf.Group.Text, .Rodata, .Data] {
+        for unit in plan.units {
+            for j in 0..unit.groups.len() {
+                let section = unit.file.sections[j]
+                if unit.groups[j] != .Some(group) || section.size == 0 { continue }
+                image.resize_u8(plan.offset_of(group, unit.starts[j]), 0)
+                push_settled(mut image, unit.file.contents(section), unit.pads[j])
+            }
+        }
+    }
+    image
+}
+
+priv fn Unit.high_parts(unit: Unit) -> Map<u32, u64> fails { Error } {
+    let anchors = Map.new<u32, u64>()
+    for i in 0..unit.file.relocations.len() {
+        let r = unit.file.relocations[i]
+        if r.kind != .PcHigh || unit.groups[r.section] is .None { continue }
+        let pc = unit.address_of(r.section, r.offset)
+        if anchors.contains(pc) { fail unit.locate_problem(r, .Invalid { why: "duplicate PCREL_HI20 at ${rv.hex(pc)}" }) }
+        anchors.insert(pc, i)
+    }
+    anchors
+}
+
+priv fn Plan.relocate(
+    plan: Plan, mut image: Vec<u8>, unit: Unit, anchors: Map<u32, u64>, r: elf.Relocation,
+) fails { Problem } {
+    let width = r.kind.width()
+    let .Some(group) = unit.groups[r.section] else { return }
+    if group == .Bss || r.offset + width > unit.file.sections[r.section].size { fail .Invalid { why: "relocation outside stored bytes" } }
+    if overlaps_pad(unit.pads[r.section], r.offset, width) { fail .Invalid { why: "relocation overlaps alignment padding" } }
+    let pc = unit.address_of(r.section, r.offset)
+    let at = plan.offset_of(group, pc)
+    let target = plan.resolve(unit, r.symbol)?
+    if r.kind.is_pc_low() {
+        if r.addend != 0 { fail .Invalid { why: "a PC-relative low part takes no addend" } }
+        let .Some(i) = anchors.lookup(target) else { fail .Invalid { why: "missing PCREL_HI20 at ${rv.hex(target)}" } }
+        let high = unit.file.relocations[i]
+        let value = plan.resolve(unit, high.symbol)?.to_i64() + high.addend.to_i64() - target.to_i64()
+        r.kind.apply_low(mut image, at, value.to_u32())
+        return
+    }
+    r.kind.apply(mut image, at, pc, target.to_i64() + r.addend.to_i64()) catch {
+        rv.OutOfRange { value, range } => fail Problem.OutOfRange(rv.OutOfRange { value, range }),
+        e => fail Problem.Invalid { why: "$e" },
+    }
+}
+
+priv fn Plan.resolve(plan: Plan, unit: Unit, index: u64) -> u32 fails { Problem } {
+    if index == 0 { return 0 }
+    let symbol = unit.file.symbols[index]
+    if symbol.binding == .Local {
+        let placed = unit.place_symbol(symbol) catch { e => fail Problem.Invalid { why: "$e" } }
+        return placed.value
+    }
+    match plan.definition_index.lookup(symbol.name) {
+        .Some(i) => plan.definitions[i].value,
+        .None if symbol.binding == .Weak => 0,
+        .None => fail .Undefined { symbol: symbol.name.clone() },
+    }
+}
+
+priv fn Unit.locate_problem(unit: Unit, r: elf.Relocation, move problem: Problem) -> Error {
+    let section = "${unit.file.sections[r.section].name}+${r.offset}"
+    .Relocation { path: unit.path.clone(), place: unit.source_of(r.section, r.offset) ?? section, problem }
+}
+
+priv fn Unit.source_of(unit: Unit, section: u64, offset: u64) -> Option<str> {
+    let map = try { unit.read_lines()? } catch { _ => return .None }
+    for row in map.rows {
+        if row.section == section && row.start.to_u64() <= offset && offset < row.end.to_u64() {
+            return .Some("${map.paths[row.at.file]}:${row.at.line}")
+        }
+    }
+    .None
+}
