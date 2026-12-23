@@ -1,114 +1,94 @@
 # Kestrel
 
-Tools for assembling, linking and testing small RISC-V firmware images, written in Blood.
+A RISC-V assembler, linker, simulator and debugger for small 32-bit firmware, in your browser or in one program for the terminal.
 
-## Build
+**[Try it in the browser](https://onenoted.github.io/blood-kestrel/)** | [Guides](#guides) | [Releases](https://github.com/OneNoted/blood-kestrel/releases/latest) | [![CI](https://github.com/OneNoted/blood-kestrel/actions/workflows/ci.yml/badge.svg)](https://github.com/OneNoted/blood-kestrel/actions/workflows/ci.yml)
 
-With [Blood](https://blood-lang.org) and Clang on PATH:
+[![A bird on a yellow LED matrix above a chip with its registers, the assembly program that draws it, and a trace of all pins](site/board.webp)](https://onenoted.github.io/blood-kestrel/)
 
-```sh
-blood build -o build/kestrel
-build/kestrel --help
-build/kestrel run examples/banner.s
-```
+[hover.s](examples/hover/hover.s) draws this bird by lighting one row of LEDs at a time. Change a digit in the browser and the bird changes. Slow the clock down, step backwards, or hold the button and it dives.
 
-[mise](https://mise.jdx.dev/) knows the same steps as tasks: `mise run build`, `check`, `lint`, `test`, `wasm` and `oracle`.
+## What you can do
 
-## Run firmware
+- **Run assembly at once.** `kestrel run examples/banner.s` assembles, links and runs a file with labels, expressions and macros.
+- **Test firmware without hardware.** `kestrel bench` presses buttons and sends serial bytes at exact ticks, checks the result, and writes waveforms and coverage. See [bench plans](docs/bench.md).
+- **Debug by script or by hand.** Breakpoints, watchpoints on memory and devices, call stack, a trace of the last 256 ticks, stack depth. See [the debugger](docs/debug.md).
+- **Link C from Clang with assembly**, with static libraries, flash and RAM sizes from a board file, and Intel HEX or S-records as output. See [linking](docs/linking.md).
+- **Try interrupts, PWM and atomics** on a chip with 32 pins, a serial port, a timer and up to 8 harts. See [the simulated chip](docs/machine.md).
 
-With Clang targeting RV32, run `mise run hello`. Kestrel assembles the startup and arithmetic code, links the C program and runs it. Expect `Sum of squares = 204`. The [simulator guide](docs/releases/v0.5.0.md) covers segment permissions, serial output and machine stops. `mise run oracle` compares all of it with LLVM, LLD and GNU objcopy.
+## Install
 
-For a complete board project, run `mise run gallery` and follow the [kinetic sculpture guide](examples/gallery/README.md). It builds assembly and C, debugs a GPIO interrupt, and produces an ELF, Intel HEX, waveforms and a [coverage report](docs/releases/v0.18.0.md).
+The browser version needs nothing. For the terminal, take a program from the [latest release](https://github.com/OneNoted/blood-kestrel/releases/latest): `kestrel-linux-x86_64.tar.gz`, `kestrel-linux-arm64.tar.gz` or `kestrel-macos-arm64.tar.gz`. Each holds one file that needs nothing else.
 
-## From source to words
-
-```sh
-build/kestrel encode 'addi a0, zero, -1'
-build/kestrel decode 0xfff00513
-build/kestrel link --flat -o build/dot.bin examples/dot.s
-build/kestrel dis build/dot.bin
-mise run oracle
-```
-
-[Dot](examples/dot.s) multiplies two little-endian arrays of 32-bit words. Registers a0 and a1 hold the two addresses. The count arrives in a2. The result wraps modulo 2³² and returns in a0. This first version uses explicit byte offsets relative to the branch instruction. For example, the final branch goes back seven instructions, so its displacement is -28.
-
-## Flat assembler
-
-Write one lowercase RV32I or M instruction per line. Separate operands with commas. A # starts a comment. Register names use x0 through x31 or the integer ABI names including fp. Numbers accept decimal, 0x and 0b. Signed immediates must be in range. LUI and AUIPC take the unsigned upper 20 bits. Write loads, stores and JALR with offset(base). Both jumps and conditional branches take signed even byte displacements. The encoder permits two-byte alignment for systems that implement compressed instructions. On a base RV32I target, a taken transfer must land on a four-byte boundary.
-
-Disassembly prints numeric register names and decimal operands. Invalid input stops at the offending source line or byte offset. The flat format has no header, data annotations, relocation records or entry address. The [image layout guide](docs/releases/v0.2.0.md) covers labels, aliases, data directives and symbol maps. Fence accepts no arguments or two nonempty ordered subsets of iorw. Fence.i is also recognized.
-
-The optional oracle needs Clang with RISC-V support, LLD, the LLVM tools and GNU objcopy on PATH. It compares binary output against LLVM and reads Kestrel’s disassembly back. A fixed seed covers every supported family, including mixed sign products, split branch fields and immediate shifts.
-
-## Layout
+Or build it. You need Clang and [Blood](https://blood-lang.org):
 
 ```sh
-build/kestrel link --flat --base 0x80000000 -o build/checksum.bin examples/checksum.s
-build/kestrel link --map examples/checksum.s
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
+export PATH="$HOME/.blood/bin:$PATH"
+git clone https://github.com/OneNoted/blood-kestrel
+cd blood-kestrel
+mkdir -p build && blood build -o build/kestrel
+export PATH="$PWD/build:$PATH"
 ```
 
-Disassemble only instruction streams. A flat file with embedded data has no section markers.
+## A first session
 
-## ELF objects
+```console
+$ kestrel run examples/banner.s
+BOOT 123...42
+breakpoint pc=0x800000f8 retired=68 a0=0x00000000
+```
 
-`build/kestrel asm examples/hello/start.s -o build/start.o` emits a RISC-V ELF32 object that LLD can link with a freestanding C program.
+The program ended at its `ebreak` after 68 instructions. Now let a plan press the button of the bird at tick 12,000 and release it at 20,000:
 
-## Linking
+```console
+$ kestrel bench examples/hover/hover.s examples/hover/dive.bench --lcov build/hover.info --misses
+hovering
+diving
+hovering
+examples/hover/dive.bench: limit ticks=30000 retired=8916 events=3 pins=0x00020180
+total lines=51/51 edges=12/12 retired=8916
+examples/hover/hover.s lines=51/51 edges=12/12 retired=8916
+```
 
-The [static linker guide](docs/releases/v0.4.0.md) builds the same example with Kestrel and shows how to inspect ELF symbols, preview placement and choose between executable ELF and flat output.
+Every line and both sides of every branch ran. And a look inside a checksum routine:
 
-## Machine interrupts
+```console
+$ printf 'break checksum\ncontinue\nfinish\nregs a0\n' | kestrel debug examples/checksum.s
+break at 0x80000020 <checksum>
+breakpoint at 0x80000020 <checksum> retired=4 ticks=4
+finish at 0x80000010 retired=108 ticks=108
+a0=0xedebea4a
+```
 
-Run `build/kestrel run examples/pulse/main.s --ticks 800 --serial examples/pulse/message.bin` to echo serial input and drive a timer in machine mode. See the [interrupt guide](docs/releases/v0.6.0.md) for addresses and trap behavior.
+With [mise](https://mise.jdx.dev) and a Clang that knows RISC-V, `mise run gallery` builds, debugs and measures a motor controller written in C.
 
-## Compressed code
+## Guides
 
-Use explicit RV32C mnemonics such as `c.li a0,5` and `c.jr ra` alongside ordinary instructions. The [compact firmware guide](docs/releases/v0.7.0.md) builds a smaller version of the C demo.
+[The assembler](docs/assembler.md), [linking](docs/linking.md), [the simulated chip](docs/machine.md), [bench plans](docs/bench.md), [the debugger](docs/debug.md), [Kestrel in a web page](docs/web.md), [changes](CHANGELOG.md)
 
-## Debugging
+## How it works
 
-After `mise run hello`, run `build/kestrel debug build/hello.elf examples/hello/check.dbg` to follow the C call into assembly and verify its result. Leave the script out to type commands. See the [command reference](docs/debug.md).
+Kestrel is written in [Blood](https://blood-lang.org). Every instruction is a value of one enum that decodes, encodes and prints itself. The assembler, the simulator, the disassembler and the debugger all share it, so they cannot disagree. The core has no access to files, clock or network, and the compiler checks that. The same core runs in the terminal and as WebAssembly, where each call takes a whole machine as bytes and returns the next one. That is how the page goes back in time.
 
-## Flash and RAM
+| Folder | Contents |
+| --- | --- |
+| [core/rv](core/rv) | Instructions, registers, encodings |
+| [core/asm](core/asm), [core/link](core/link) | Assembler and linker |
+| [core/sim](core/sim), [core/bench](core/bench), [core/debug](core/debug) | Chip, bench plans, debugger |
+| [core/elf](core/elf), [core/dwarf](core/dwarf), [core/ar](core/ar), [core/image](core/image) | File formats |
+| [cli](cli), [web](web), [site](site) | Command line, WebAssembly library, page |
 
-Run `mise run alerts` for a cold boot of a small C sensor program. Read the [board guide](docs/releases/v0.9.0.md) to link firmware with separate storage and runtime addresses and check startup initialization and stack use.
+`mise run test` runs the tests. `mise run oracle` compares 1,555 instructions with LLVM in both directions, and linked programs with LLD byte by byte.
 
-## Programmer images
+## Limits
 
-Use `image`, `convert`, `compare` and `run --board FILE --isa rv32im` on static RV32 ELF, Intel HEX or Motorola S-record firmware. The [image guide](docs/releases/v0.10.0.md) covers physical addresses, entry records and gap fill.
+- Integer code for RV32 only: no floating point, no 64-bit.
+- One instruction is one tick. Pipelines and caches are not modelled, so ticks say nothing about the speed of a real part.
+- The devices are Kestrel's own. Firmware for a real microcontroller needs that chip's addresses.
+- Machine mode only, and memory is sequential. It does not run Linux or programs with system calls.
+- Tested on Linux with x86-64. Blood is pre-alpha, and so is this.
 
-## Timed I/O
+## Close relatives
 
-Run `build/kestrel bench examples/beacon/beacon.s examples/beacon/button.bench --vcd build/beacon.vcd` for a GPIO and PWM demo. The [walkthrough](docs/releases/v0.11.0.md) explains the waveform. See [GPIO registers and bench syntax](docs/io.md) to drive your own firmware.
-
-## Expressions and local labels
-
-See the [dispatch table example](examples/dispatch.s) and [assembler expression guide](docs/releases/v0.12.0.md) for numeric labels, named constants, arithmetic, origin padding and label differences.
-
-## Static libraries
-
-The [library guide](docs/releases/v0.13.0.md) covers GNU and BSD archive reading, deterministic archive creation and symbol-driven extraction. `link --map` says which member was pulled in, and why.
-
-## Section collection
-
-Use `link --gc-sections` to discard unreachable functions and data. See the [placement and retention guide](docs/releases/v0.14.0.md) before enabling it for interrupt tables.
-
-## Macros
-
-Run `build/kestrel expand examples/banner.s` to inspect macro output. The [macro guide](docs/releases/v0.15.0.md) covers parameters, iteration and conditional assembly.
-
-## C source debugging
-
-Follow the [Clang walkthrough](docs/releases/v0.16.0.md) to list source locations with `lines` and step through C code.
-
-Pass `-g` to `asm` and `link` for [mixed assembly and C debugging](docs/releases/v0.17.0.md).
-
-## Shared-memory simulation
-
-Run `mise run tickets` to compile the [four-hart C example](examples/tickets/worker.c). Try `build/kestrel run --harts 4 --quantum 4 --seed 311 examples/tickets/start.s build/worker.o` to vary the schedule. The [atomic operations guide](docs/releases/v0.19.0.md) covers RV32A, Zabha and Zacas, including the limits of the simulator’s memory model.
-
-`run --harts N` takes 1 through 8 harts. They share executable memory, RAM, UART, pins, PWM and time. Registers, software interrupts, timer comparators and cycle counters are private. Firmware must allocate its own per-hart stacks. EBREAK halts only the issuing hart. Exit status 0 means every hart halted, independent of the reported a0 values. Exceeding the global tick limit returns 3. Other simulation errors return 2 and identify the failing hart. The limit is 1,000,000 ticks unless `--ticks` says otherwise. The maximum quantum is 10,000 ticks. A zero seed selects fixed round-robin scheduling.
-
-## Linker alignment
-
-The linker resolves R_RISCV_ALIGN in executable sections. It checks NOP padding, trims excess bytes and adjusts symbol sizes, relocation sites and source addresses. The section must be aligned at least as strictly as its internal pads. Other relaxation hints leave instruction sequences intact. Use `-mno-relax` when you control the input toolchain.
+[Firefly](https://github.com/OneNoted/blood-firefly) is a whole 16-bit computer with its own instruction set. [Strata](https://github.com/OneNoted/blood-strata) keeps sensor readings on NOR flash through power cuts. [Hearth](https://github.com/OneNoted/blood-hearth) looks inside WebAssembly the way Kestrel looks inside firmware. They all belong to a [collection of programs in Blood](https://github.com/OneNoted/blood-transfusions-boogaloo).
