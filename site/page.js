@@ -4,7 +4,7 @@ import { paintLine } from "./paint.js";
 import { drawLamps, drawMatrix, drawTrace } from "./board.js";
 
 const PROGRAMS = {
-  hover: { speed: 40_000, ticksPerPixel: 3.6, button: 24 },
+  hover: { speed: 40_000, ticksPerPixel: 3.6, button: 24, still: 3_000 },
   beacon: { speed: 4_000, ticksPerPixel: 0.6, button: 0 },
   pulse: { speed: 60, ticksPerPixel: 0.4, button: 24 },
   checksum: { speed: 20, ticksPerPixel: 0.2, button: 24 },
@@ -300,6 +300,7 @@ function use(name, text) {
   const names = run ? run.program.sections.map((s) => s.name) : [];
   $("section").replaceChildren(new Option("Follow the program", ""), ...names.map((s) => new Option(s, s)));
   if (!run) return;
+  if (calm) run.advance(settings.still ?? 0);
   setRunning(!calm);
   draw();
 }

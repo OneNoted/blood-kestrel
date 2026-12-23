@@ -18,7 +18,7 @@ A RISC-V assembler, linker, simulator and debugger for small 32-bit firmware, in
 
 ## Install
 
-The browser version needs nothing. For the terminal, take a program from the [latest release](https://github.com/OneNoted/blood-kestrel/releases/latest): `kestrel-linux-x86_64.tar.gz`, `kestrel-linux-arm64.tar.gz` or `kestrel-macos-arm64.tar.gz`. Each holds one file that needs nothing else.
+The browser version needs nothing. For the terminal, take a program from the [latest release](https://github.com/OneNoted/blood-kestrel/releases/latest): `kestrel-linux-x86_64.tar.gz`, `kestrel-linux-arm64.tar.gz` or `kestrel-macos-arm64.tar.gz`. The Linux programs need glibc, nothing more.
 
 Or build it. You need Clang and [Blood](https://blood-lang.org):
 

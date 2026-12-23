@@ -306,12 +306,14 @@ a0=0xedebea4a</pre>
     <section id="install">
       <h2>Install</h2>
       <div>
-        <p>The <a href="https://github.com/OneNoted/blood-kestrel/releases/latest">latest release</a> has programs for Linux on x86-64 and ARM, and for macOS on Apple silicon. Each archive holds one file that needs nothing else.</p>
+        <p>The <a href="https://github.com/OneNoted/blood-kestrel/releases/latest">latest release</a> has programs for Linux on x86-64 and ARM, and for macOS on Apple silicon. The Linux programs need glibc, nothing more.</p>
         <pre class="session"><b>$ curl -L https://github.com/OneNoted/blood-kestrel/releases/latest/download/\
 kestrel-linux-x86_64.tar.gz | tar xz</b>
 <b>$ kestrel/kestrel --help</b></pre>
         <p>To build it yourself you need <a href="https://blood-lang.org">Blood</a> and Clang.</p>
-        <pre class="session"><b>$ git clone https://github.com/OneNoted/blood-kestrel</b>
+        <pre class="session"><b>$ curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh</b>
+<b>$ sh install.sh &amp;&amp; export PATH="$HOME/.blood/bin:$PATH"</b>
+<b>$ git clone https://github.com/OneNoted/blood-kestrel</b>
 <b>$ cd blood-kestrel</b>
 <b>$ mkdir -p build &amp;&amp; blood build -o build/kestrel</b>
 <b>$ build/kestrel run examples/banner.s</b></pre>
