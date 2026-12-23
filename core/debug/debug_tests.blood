@@ -12,6 +12,8 @@ test "memory and registers are shown without running anything" {
         "0x80000002 <middle>  addi x11, x12, 44", "0x80000006  c.ebreak", "csr.misa=0x40001105", "0x80000009  0x000000ca", "<item>  0x0000cafe",
     ] { assert text.contains(part) }
     assert s.machine.hart.retired == 0
+    s.machine.hart.registers[10] = 7
+    assert s.execute("regs")?.contains("pc   0x80000000 <start>\nzero 0x00000000  ra   0x00000000") && s.execute("regs")?.contains("a0   0x00000007")
 }
 
 test "bad commands name their line and leave the UART alone" {

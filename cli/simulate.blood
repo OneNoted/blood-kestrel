@@ -55,7 +55,10 @@ priv fn converse(mut session: debug.Session) needs { std.sys.Stdio } fails { Fai
         let end = pending.view_of().find_byte(0, pending.len(), '\n')
         while end == pending.len() {
             let count = std.sys.Stdio.read_in(mut pending) catch { e => fail refused("$e") }
-            if count == 0 { return }
+            if count == 0 {
+                if is_person { say("\n")? }
+                return
+            }
             end = pending.view_of().find_byte(0, pending.len(), '\n')
         }
         let line = std.text.from_utf8_lossy(pending.view_range(0, end))

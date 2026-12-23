@@ -32,8 +32,12 @@ pub fn Session.describe_registers(s: Session, subjects: Vec<Subject>) -> str fai
         let parts = ["${subject.name}=${rv.hex(s.read(subject)?)}" for subject in subjects]
         return std.text.join(parts, " ")
     }
-    let out = "pc=${rv.hex(s.machine.hart.pc)}"
-    for i in 0..32 { out.push(" x$i=${rv.hex(s.machine.hart.registers[i])}") }
+    let out = "pc   ${s.name(s.machine.hart.pc)}"
+    for i in 0..32 {
+        let r = rv.Reg((i & 31).to_u32())
+        let name = r.abi_name()
+        out.push("${if i % 4 == 0 { "\n" } else { "  " }}$name${std.text.repeat(" ", 5 - name.len())}${rv.hex(s.machine.hart.read(r))}")
+    }
     out
 }
 
