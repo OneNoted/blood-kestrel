@@ -27,6 +27,7 @@ curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
 export PATH="$HOME/.blood/bin:$PATH"
 git clone https://github.com/OneNoted/blood-kestrel
 cd blood-kestrel
+blood pkg update
 mkdir -p build && blood build -o build/kestrel
 export PATH="$PWD/build:$PATH"
 ```
