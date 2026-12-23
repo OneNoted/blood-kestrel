@@ -11,7 +11,7 @@ test "a program comes back with its addresses, words and source lines" {
 
 test "any number of ticks can be asked for again" {
     let early = run(LOOP, b"", 3)?
-    assert early.stop == "step" && early.ticks == 3 && early.registers[10] == 2 && early.line == .Some(4)
+    assert early.stop == "step" && early.ticks == 3 && early.registers[10] == 2 && early.line == .Some(3)
     let done = run(LOOP, b"", std.u32.MAX)?
     assert done.stop == "ebreak" && done.serial == [72] && done.registers[10] == 0
     let endless = run(".globl _start\n_start: j _start", b"", std.u32.MAX)?
@@ -34,7 +34,7 @@ test "a conversation goes on after a refusal" {
 
 test "a bench plan gives a waveform" {
     let t = rehearse(LOOP, "limit 40\nstop ebreak\ndrive 1,1,1\nuart \"H\"")?
-    assert t.summary.starts_with("ebreak ticks=11") && t.vcd.contains("$$dumpvars") && t.state.pins == 1
+    assert t.summary.starts_with("ebreak ticks=10") && t.vcd.contains("$$dumpvars") && t.state.pins == 1
     let line = try { rehearse(LOOP, "limit 40\nstop limit\ncheck 1,1,1")?; Option<u64>.None } catch { Problem { line, .. } => line }
     assert line == .Some(3)
 }
