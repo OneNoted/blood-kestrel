@@ -331,16 +331,19 @@ pub fn Module.finish(mut m: Module) fails { script.Error } {
             fail script.bad("missing later numeric label ${digit}f").on_line(line)
         }
     }
-    for d in m.descriptions {
-        let symbol = m.symbols[d.symbol]
-        if symbol.binding == .Local && symbol.place == .Undefined && !m.labels.contains(symbol.name) {
-            fail script.bad("undefined local symbol '${symbol.name}'").on_line(d.line)
-        }
-    }
     for i in 0..m.sections.len() {
         for d in m.sections[i].take_differences() {
             let value = m.difference(i, d) catch { e => fail e.on_line(d.line) }
             m.sections[i].set_low_bytes(d.offset, value, d.width)
+        }
+    }
+}
+
+pub fn Module.check_descriptions(m: Module) fails { script.Error } {
+    for d in m.descriptions {
+        let symbol = m.symbols[d.symbol]
+        if symbol.binding == .Local && symbol.place == .Undefined && !m.labels.contains(symbol.name) {
+            fail script.bad("undefined local symbol '${symbol.name}'").on_line(d.line)
         }
     }
 }

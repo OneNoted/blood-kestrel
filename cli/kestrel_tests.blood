@@ -52,9 +52,8 @@ test "problems name the file and leave the output alone" {
         assert ask("run missing.s")?.starts_with("1||kestrel: missing.s")
         std.sys.write_text("fine.s", ".globl _start\n_start: ebreak")?
         assert ask("asm -g fine.s -o fine.o")? == "0||"
-        for tool in ["lines", "segments"] {
-            assert ask("$tool fine.o")? == "2||kestrel: fine.o: unsupported file, expected a static RV32 executable\n"
-        }
+        assert ask("lines fine.o")? == "2||kestrel: fine.o: unsupported file, expected an executable\n"
+        assert ask("segments fine.o")? == "2||kestrel: fine.o: unsupported file, expected a static RV32 executable\n"
         assert std.sys.Fs.read_text("out.elf")? == "untouched"
         for line in ["", "bogus", "run", "link bad.s", "asm bad.s", "decode zero", "run --harts 9 open.s", "convert -f elf a -o b"] {
             assert !ask(line)?.starts_with("0|")

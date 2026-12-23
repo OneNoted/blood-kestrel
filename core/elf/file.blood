@@ -66,14 +66,10 @@ pub fn File.contents(file: File, section: Section) -> [u8] from { file } {
 
 pub fn File.is_compact(file: File) -> bool { file.flags & COMPACT_CODE != 0 }
 
-pub fn File.require_executable(file: File) fails { Error } {
+pub fn File.segments(file: File) -> Vec<Segment> fails { Error } {
     if file.kind != .Executable || file.flags > COMPACT_CODE {
         fail .Unsupported { what: "file, expected a static RV32 executable" }
     }
-}
-
-pub fn File.segments(file: File) -> Vec<Segment> fails { Error } {
-    file.require_executable()?
     let bytes = file.bytes.view_of()
     let start = u64_at(bytes, 28)
     let count = u16_at(bytes, 44).to_u64()

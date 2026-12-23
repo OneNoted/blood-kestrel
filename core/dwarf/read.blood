@@ -41,7 +41,7 @@ priv struct Column {
 priv enum Step { Continue, Row, EndSequence }
 
 pub fn read_file(file: elf.File) -> SourceMap fails { elf.Error } {
-    file.require_executable()?
+    if file.kind != .Executable { fail .Unsupported { what: "file, expected an executable" } }
     let map = SourceMap {}
     let strings = Strings { line: section_bytes(file, ".debug_line_str")?, plain: section_bytes(file, ".debug_str")? }
     let origins = Map.new<u64, u64>()

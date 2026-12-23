@@ -43,6 +43,7 @@ priv fn run(source: str) -> Expander fails { script.Error } {
 
 pub fn assemble(source: str) -> Module fails { script.Error } {
     let x = run(source)?
+    x.module.check_descriptions()?
     move x.module
 }
 
