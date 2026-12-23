@@ -1,0 +1,167 @@
+namespace sim
+
+test "CSR instructions swap, set and clear and give the old value" {
+    let m = kit.boot("li a0,255\ncsrrw a0,mscratch,a0\ncsrrci a1,mscratch,7\ncsrrsi a2,mscratch,2\ncsrr a3,mscratch\nrdcycle a4\nrdinstret a5")?
+    let _ = m.run(7)
+    assert m.hart.registers[10..16].to_vec() == [0, 255, 248, 250, 5, 6]
+}
+
+test "writing a read-only CSR is illegal even with a zero value" {
+    let m = kit.boot("csrr a0,mhartid\ncsrrs a1,cycle,t0")?
+    assert kit.fault_number(m.run(5)) == 2 && m.hart.retired == 1 && m.hart.registers[11] == 0
+}
+
+test "counters are 64 bits wide and written ones do not count" {
+    let m = kit.boot("rdcycle a0\nrdcycleh a1\nrdtimeh a2")?
+    m.hart.cycles = 0xffffffff
+    m.bus.time = 0xffffffffffffffff
+    let _ = m.run(3)
+    assert m.hart.registers[10] == 0xffffffff && m.hart.registers[11] == 1 && m.hart.registers[12] == 0 && m.bus.time == 2
+    let w = kit.boot("li t0,-1\ncsrw minstret,t0\nrdinstret a0\nrdinstreth a1\ncsrw mcycle,t0\nrdcycle a2\nrdcycleh a3")?
+    let _ = w.run(7)
+    assert w.hart.registers[10..14].to_vec() == [0xffffffff, 1, 0xffffffff, 1] && w.hart.retired == 7 && w.bus.time == 7
+}
+
+test "a handler skips an illegal instruction and returns" {
+    let source = "la t0,handler\ncsrw mtvec,t0\ncsrsi mstatus,8\n.word 0xffffffff\nli a0,7\nebreak\nhandler: csrr a1,mcause\ncsrr a2,mtval\ncsrr a3,mstatus\ncsrr t1,mepc\naddi t1,t1,4\ncsrw mepc,t1\nmret"
+    let m = kit.boot(source)?
+    assert m.run(32) is .Breakpoint && m.hart.registers[10..14].to_vec() == [7, 2, 0xffffffff, 0x1880]
+    assert m.hart.status == 0x1888 && m.hart.cycles == m.hart.retired + 1
+}
+
+test "exceptions go to the base of a vectored table" {
+    let m = kit.boot("la t0,handler\nori t0,t0,1\ncsrw mtvec,t0\nlw a0,2(zero)\nhandler: ebreak")?
+    assert m.run(10) is .Breakpoint && m.hart.cause == 4 && m.hart.value == 2 && m.hart.exception_pc == 0x80000010
+}
+
+test "sleep ends at the timer and mret goes on after it" {
+    let source = "la t0,handler\ncsrw mtvec,t0\nli t0,128\ncsrw mie,t0\ncsrsi mstatus,8\nli t1,0x02004000\nli t2,20\nsw t2,0(t1)\nsw zero,4(t1)\nwfi\nli a0,42\nebreak\nhandler: rdtime a1\ncsrr a2,mcause\nli t2,-1\nsw t2,4(t1)\nmret"
+    let m = kit.boot(source)?
+    assert m.run(40) is .Breakpoint && m.hart.registers[10..13].to_vec() == [42, 21, 0x80000007]
+    assert m.hart.cycles > m.hart.retired && !m.hart.is_waiting
+}
+
+priv fn interrupted(source: str) -> Machine fails { script.Error, link.Error, elf.Error } {
+    let m = kit.boot(source)?
+    m.hart.vector = .Some(0x4001)
+    m.hart.enable = 0x888
+    m.hart.status = 0x1808
+    m.hart.software_interrupt = true
+    m.hart.timer_compare = 0
+    m
+}
+
+test "external comes before software and software before the timer" {
+    let m = interrupted("nop\nebreak")?
+    let _ = m.tick()?
+    assert m.hart.pc == 0x400c && m.hart.cause == 0x80000003 && m.hart.exception_pc == 0x80000000 && m.hart.retired == 0
+    m.hart.store(mut m.bus, board.SOFTWARE_INTERRUPT, .Word, 0)?
+    assert m.hart.pending(m.bus) == 128
+    let serial = interrupted("nop")?
+    serial.bus.uart.receive([65, 66])?
+    serial.hart.store(mut serial.bus, board.UART + 1, .Byte, 1)?
+    let _ = serial.tick()?
+    assert serial.hart.pc == 0x402c && serial.hart.cause == 0x8000000b
+    let _ = serial.hart.load(mut serial.bus, board.UART, .Byte)?
+    assert serial.hart.pending(serial.bus) == 0x888
+    let _ = serial.hart.load(mut serial.bus, board.UART, .Byte)?
+    assert serial.hart.pending(serial.bus) == 0x88
+}
+
+test "a pending source wakes a sleeper whose interrupts are off" {
+    let m = kit.boot("wfi\nebreak")?
+    m.hart.enable = 8
+    let _ = m.run(5)
+    assert m.hart.retired == 1 && m.bus.time == 5
+    m.hart.software_interrupt = true
+    assert m.run(2) is .Breakpoint
+}
+
+test "the timer is read and written in halves" {
+    let m = kit.boot("nop")?
+    for (address, value) in [(board.TIMER, 0xffffffffu32), (board.TIMER_COMPARE + 4, 1), (board.TIMER_COMPARE, 0)] {
+        m.hart.store(mut m.bus, address, .Word, value)?
+    }
+    assert m.hart.pending(m.bus) == 0
+    let _ = m.tick()?
+    assert m.hart.pending(m.bus) == 128
+    assert m.hart.load(mut m.bus, board.TIMER + 4, .Word)? == 1 && m.hart.load(mut m.bus, board.TIMER, .Word)? == 0
+}
+
+test "the receiver tells zeros from silence" {
+    let m = kit.boot("ebreak")?
+    m.bus.uart.receive([0, 255])?
+    let seen = [m.hart.load(mut m.bus, board.UART + at, .Byte)? for at in [5u32, 0]]
+    m.bus.uart.receive([33])?
+    for at in [0u32, 0, 5] { seen.push(m.hart.load(mut m.bus, board.UART + at, .Byte)?) }
+    assert seen == [0x61, 0, 255, 33, 0x60]
+}
+
+priv fn write_all(mut m: Machine, base: u32, values: Vec<(u32, u32)>) fails { Fault } {
+    for (offset, value) in values { m.hart.store(mut m.bus, base + offset, .Word, value)? }
+}
+
+test "direction chooses between the outside and the latch" {
+    let m = kit.boot("ebreak")?
+    m.bus.drive(255, 0xa5)
+    write_all(mut m, board.GPIO, [(4, 0xf0), (8, 0x77)])?
+    assert m.hart.load(mut m.bus, board.GPIO, .Word)? == 0x75
+    write_all(mut m, board.GPIO, [(12, 128), (16, 32), (20, 16)])?
+    assert m.bus.pins() == 0xc5 && m.bus.gpio.output == 0xc7
+    write_all(mut m, board.GPIO, [(4, 0)])?
+    assert m.bus.pins() == 0xa5
+}
+
+test "pin interrupts last until every source is cleared" {
+    let m = kit.boot("ebreak")?
+    write_all(mut m, board.GPIO, [(24, 1), (28, 2)])?
+    m.bus.drive(3, 3)
+    m.bus.drive(3, 0)
+    assert m.bus.gpio.pending == 3 && !m.bus.has_external_interrupt()
+    write_all(mut m, board.GPIO, [(36, 3)])?
+    m.bus.uart.receive([42])?
+    m.bus.uart.interrupts = true
+    write_all(mut m, board.GPIO, [(32, 1)])?
+    assert m.bus.gpio.pending == 2
+    write_all(mut m, board.GPIO, [(32, 2)])?
+    assert m.bus.has_external_interrupt() && m.hart.load(mut m.bus, board.UART, .Byte)? == 42 && !m.bus.has_external_interrupt()
+}
+
+test "a sleeping program wakes on the chosen edge" {
+    let source = "li a0,0x10010000\nli a1,1\nsw a1,24(a0)\nsw a1,36(a0)\nla t0,handler\ncsrw mtvec,t0\nli t0,2048\ncsrw mie,t0\ncsrsi mstatus,8\nwfi\nebreak\nhandler: lw a2,32(a0)\nsw a2,32(a0)\nmret"
+    let m = kit.boot(source)?
+    let _ = m.run(32)
+    assert m.hart.is_waiting
+    m.bus.drive(1, 1)
+    assert m.run(10) is .Breakpoint && m.hart.cause == 0x8000000b && m.hart.registers[12] == 1 && m.bus.gpio.pending == 0
+}
+
+test "PWM settings take effect together at the end of a period" {
+    let m = kit.boot("wfi\nebreak")?
+    write_all(mut m, board.GPIO, [(4, 3), (24, 3), (28, 3)])?
+    write_all(mut m, board.PWM, [(4, 4), (8, 2), (12, 1), (0, 1)])?
+    let _ = m.tick()?
+    assert m.bus.pwm.phase == 0 && m.bus.pins() == 1
+    write_all(mut m, board.PWM, [(8, 1), (4, 3), (12, 2)])?
+    let levels: Vec<u32> = []
+    for _ in 0..7 {
+        let _ = m.tick()?
+        levels.push(m.bus.pins())
+    }
+    assert levels == [1, 0, 0, 2, 0, 0, 2] && m.bus.gpio.pending == 3 && m.hart.is_waiting
+    write_all(mut m, board.PWM, [(0, 0)])?
+    assert m.bus.pins() == 0 && m.bus.pwm.state == .Off
+}
+
+test "a zero period faults and keeps the staged one" {
+    let m = kit.boot("ebreak")?
+    write_all(mut m, board.PWM, [(4, 32)])?
+    let fault = try { write_all(mut m, board.PWM, [(4, 0)])?; 0 } catch { Fault { value, .. } => value }
+    assert fault == board.PWM + 4 && m.hart.load(mut m.bus, board.PWM + 4, .Word)? == 32
+}
+
+test "software output survives writes while PWM holds the pin" {
+    let source = "li a0,0x10010000\nli a1,3\nsw a1,4(a0)\nsw a1,76(a0)\nsw a1,64(a0)\nsw a1,8(a0)\nlw s0,0(a0)\nsw a1,72(a0)\nlw s1,0(a0)\nsw zero,64(a0)\nlw s2,0(a0)\nebreak"
+    let m = kit.boot(source)?
+    assert m.run(24) is .Breakpoint && m.hart.registers[8] == 0 && m.hart.registers[9] == 3 && m.hart.registers[18] == 3
+}

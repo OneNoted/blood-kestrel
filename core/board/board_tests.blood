@@ -1,0 +1,16 @@
+namespace board
+
+test "sizes are binary and banks may touch" {
+    let b = Board.parse("entry reset\nstack 16\nram 0x100000,1M\nflash 0,1024K # boot")?
+    assert b.flash.size == 1048576 && b.ram.base == b.flash.size && b.stack == 16 && b.entry == "reset"
+}
+
+test "overlaps, devices and alignment are checked" {
+    for flash in ["flash 0x20000000,16", "flash 0x02004000,8", "flash 0xfffffffc,4", "flash 0,0", "flash 0,16M", ""] {
+        assert (try Board.parse("$flash\nram 0x20000000,4K\nstack 1K\nentry reset")).is_err()
+    }
+    for line in ["stack 16", "entry again", "ram 0,8", "extra key"] {
+        let message = try { Board.parse("${kit.BOARD}\n$line")?; "" } catch { e => "$e" }
+        assert message.starts_with("line 5")
+    }
+}

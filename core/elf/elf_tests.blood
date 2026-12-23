@@ -1,0 +1,79 @@
+namespace elf
+
+priv fn object(source: str) -> Vec<u8> fails { script.Error } { asm.assemble(source)?.object(.None) }
+
+test "the header and sections sit where ELF32 puts them" {
+    let bytes = object("ret\n.data\n.balign 16\n.word 0x12345678\n.bss\n.zero 4096")?
+    assert kit.word(bytes, 0) == 0x464c457f && kit.half(bytes, 16) == 1 && kit.half(bytes, 18) == 243
+    let table = kit.word(bytes, 32).to_u64()
+    assert bytes.len() == table + 40 * kit.half(bytes, 48).to_u64() && bytes.len() < 1024
+    let file = File.read(bytes)?
+    assert file.contents(file.sections[1]).to_vec() == [0x67, 0x80, 0, 0]
+    assert file.sections[3].offset % 16 == 0 && file.contents(file.sections[3]).to_vec() == [0x78, 0x56, 0x34, 0x12]
+    assert file.sections[4].kind == .Nobits && file.sections[4].size == 4096
+}
+
+test "symbols keep binding, size and kind" {
+    let file = File.read(object(".global f\n.type f,@function\nf: nop\nloop: ret\n.size f, . - f\n.weak optional")?)?
+    assert file.symbols.len() == 4
+    assert file.symbols[1].name == "loop" && file.symbols[1].binding == .Local && file.symbols[1].value == 4
+    assert file.symbols[2].size == 8 && file.symbols[2].kind == .Function && file.symbols[2].binding == .Global
+    assert file.symbols[3].binding == .Weak && file.symbols[3].place == .Undefined
+}
+
+test "relocations bind symbols and keep signed addends" {
+    let file = File.read(object(".global start\nstart: call external+4\n.data\n.word start-8")?)?
+    let (a, b) = (file.relocations[0], file.relocations[1])
+    assert a.kind == .CallPlt && a.addend == 4 && file.symbols[a.symbol].name == "external" && a.section == 1
+    assert b.kind == .Word && b.addend == -8 && file.symbols[b.symbol].name == "start" && b.section == 3
+    assert file.inspect().contains("reloc .data+0 R_RISCV_32 start addend -8")
+}
+
+test "damaged headers, names and tables are refused" {
+    let bytes = object("call other")?
+    let table = kit.word(bytes, 32).to_u64()
+    let symbols = table + 5 * SECTION_SIZE
+    let relocations = table + 7 * SECTION_SIZE
+    let entry = kit.word(bytes, relocations + 16).to_u64()
+    for at in [
+        0u64, 4, 18, 32, table + 40, table + 56, table + 72, symbols + 24, symbols + 28, symbols + 36
+        relocations + 24, relocations + 28, entry, entry + 4,
+    ] {
+        let bad = bytes.clone()
+        bad.put_u32_le(at, 0xffffffff)
+        assert (try File.read(bad)).is_err()
+    }
+}
+
+test "no truncated or altered object makes the reader trap" {
+    let bytes = object(".global f\nf: call other\n.data\n.word f")?
+    for size in 0..bytes.len() { let _ = try File.read(bytes.slice(0, size)) }
+    verify.property(seed: 3, trials: 2000) { mut t =>
+        let bad = bytes.clone()
+        for _ in 0..4 { bad[t.pick(bad.len())] = t.draw<u8>() }
+        let _ = try File.read(bad)
+        true
+    }
+}
+
+test "LEB128 numbers survive a round trip at every boundary" {
+    let known: Vec<u8> = [0xe5, 0x8e, 0x26, 0x9b, 0xf1, 0x59, 0x7f, 0x80, 0x7f]
+    let c = Cursor { end: known.len() }
+    assert c.uleb(known)? == 624485 && c.sleb(known)? == -624485 && c.sleb(known)? == -1 && c.sleb(known)? == -128
+    for n in [-2147483648i32, -4096, -129, -128, -65, -64, -1, 0, 1, 63, 64, 127, 128, 255, 2147483647] {
+        let out: Vec<u8> = []
+        push_sleb(mut out, n)
+        push_uleb(mut out, n.to_u32())
+        let c = Cursor { end: out.len() }
+        assert c.sleb(out)? == n && c.uleb(out)? == n.to_u32() && c.is_done()
+    }
+}
+
+test "attribute groups cannot leave their section" {
+    let section = attributes_section(rv.Extensions { multiply: true, compact: true })
+    let e = rv.Extensions {}
+    read_attributes(mut e, section.data)?
+    assert e.multiply && e.compact && !e.csr
+    section.data.put_u32_le(12, 0x1000)
+    assert (try read_attributes(mut e, section.data)).is_err()
+}

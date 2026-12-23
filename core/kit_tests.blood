@@ -1,0 +1,81 @@
+namespace kit
+
+pub const BOARD: str = "flash 0x08000000, 256K\nram 0x20000000, 64K\nstack 4K\nentry _start"
+
+pub fn object(name: str, source: str) -> link.Input fails { script.Error } {
+    link.Input { path: name.clone(), bytes: asm.assemble(source)?.object(.None) }
+}
+
+pub fn debug_object(name: str, source: str) -> link.Input fails { script.Error } {
+    link.Input { path: "$name.o", bytes: asm.assemble(source)?.object(.Some("$name.s")) }
+}
+
+pub fn library(name: str, objects: Vec<link.Input>) -> link.Input fails { elf.Error } {
+    let entries: Vec<ar.Entry> = []
+    for o in objects {
+        let file = elf.File.read(o.bytes.clone())?
+        let exports = [symbol.name.clone() for symbol in file.symbols if symbol.is_exported()]
+        entries.push(ar.Entry { name: o.path.clone(), bytes: o.bytes.clone(), exports })
+    }
+    link.Input { path: name.clone(), bytes: ar.write(entries)? }
+}
+
+pub fn at(address: u32, entry: str) -> link.Target { .Base { address, entry: .Some(entry.clone()) } }
+
+pub fn executable(inputs: Vec<link.Input>, base: u32, entry: str, options: link.Options) -> Vec<u8> fails { link.Error } {
+    link.plan(inputs, at(base, entry), options)?.executable()?
+}
+
+pub fn flat(inputs: Vec<link.Input>, base: u32) -> Vec<u8> fails { link.Error } {
+    link.plan(inputs, .Base { address: base, entry: .None }, link.Options {})?.image()?
+}
+
+pub fn assemble(source: str) -> Vec<u8> fails { script.Error, link.Error } { flat([object("test.s", source)?], 0)? }
+
+pub fn assemble_at(source: str, base: u32) -> Vec<u8> fails { script.Error, link.Error } {
+    flat([object("test.s", source)?], base)?
+}
+
+pub fn firmware_bytes(source: str) -> Vec<u8> fails { script.Error, link.Error } {
+    executable([object("test.o", ".globl start\nstart:\n$source")?], 0x8000_0000, "start", link.Options {})?
+}
+
+pub fn firmware(source: str) -> elf.File fails { script.Error, link.Error, elf.Error } { elf.File.read(firmware_bytes(source)?)? }
+
+pub fn boot(source: str) -> sim.Machine fails { script.Error, link.Error, elf.Error } { sim.Machine.boot(firmware(source)?)? }
+
+pub fn session(source: str) -> debug.Session fails { script.Error, link.Error, elf.Error } { open(firmware_bytes(source)?)? }
+
+pub fn open(bytes: Vec<u8>) -> debug.Session fails { elf.Error } {
+    let file = elf.File.read(bytes.clone())?
+    debug.Session.new(sim.Machine.boot(file)?, file)
+}
+
+pub fn debug_script(source: str, commands: str) -> str fails { script.Error, link.Error, elf.Error } {
+    let s = session(source)?
+    s.run_script(commands)?
+}
+
+pub fn sparrow() -> board.Board fails { script.Error } { board.Board.parse(BOARD)? }
+
+pub fn on_board(source: str) -> elf.File fails { script.Error, link.Error, elf.Error } {
+    let plan = link.plan([object("a", source)?], .Board(sparrow()?), link.Options {})?
+    elf.File.read(plan.executable()?)?
+}
+
+pub fn word(bytes: [u8], at: u64) -> u32 { std.bytes.load_u32_le(bytes, at) }
+
+pub fn half(bytes: [u8], at: u64) -> u32 { std.bytes.load_u16_le(bytes, at).to_u32() }
+
+pub fn complaint(source: str) -> str {
+    let module = asm.assemble(source) catch { e => return "$e" }
+    let input = link.Input { path: "test.s", bytes: module.object(.None) }
+    let _ = flat([input], 0) catch { e => return "$e" }
+    ""
+}
+
+pub fn fault_number(stop: sim.Stop) -> u32 {
+    match stop { .Breakpoint => 3, .Limit => 256, .Fault(f) => f.cause.number() }
+}
+
+pub fn memory_word(m: sim.Machine, address: u32) -> u32 fails { sim.Fault } { m.bus.memory.read(address, .Word)?.to_u32() }

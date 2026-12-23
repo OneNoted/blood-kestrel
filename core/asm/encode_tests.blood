@@ -1,0 +1,69 @@
+namespace asm
+
+priv fn refuses(text: str) -> bool {
+    let _ = encode(text) catch { _ => return true }
+    false
+}
+
+test "instructions encode to the words LLVM writes" {
+    for (text, word) in [
+        ("add ra, sp, gp", 0x003100b3u32), ("sra a0,a1,a2", 0x40c5d533), ("addi x1,x0,-1", 0xfff00093), ("lui a0,0xabcde", 0xabcde537),
+        ("mul a0,a1,a2", 0x02c58533), ("jalr zero,0(ra)", 0x00008067), ("sw ra,12(sp)", 0x00112623), ("bne a0,zero,-4", 0xfe051ee3),
+        ("ret", 0x8067), ("nop", 0x13), ("csrr a0,mhartid", 0xf1402573), ("csrsi mstatus,8", 0x30046073),
+        ("lr.w.aq a0,(a1)", 0x1405a52f), ("sc.w.rl a0,a1,(a2)", 0x1ab6252f), ("amoswap.w.aqrl t0,t0,0(t0)", 0x0e52a2af),
+        ("amocas.w.aqrl a0,a1,(a2)", 0x2eb6252f), ("amocas.d a0,a2,(a4)", 0x28c7352f), ("amoadd.b.aqrl a0,a1,(a2)", 0x06b6052f),
+    ] { assert encode(text)? == word }
+}
+
+test "aliases stand for base instructions" {
+    for (alias, base) in [
+        ("snez a0,t1", "sltu a0,zero,t1"), ("bgt a0,a1,12", "blt a1,a0,12"), ("blez t0,-4", "bge zero,t0,-4"),
+        ("jalr a0, t1, -8", "jalr a0,-8(t1)"), ("rdtime t0", "csrrs t0,0xc01,zero"), ("fence", "fence iorw,iorw"),
+        ("lw a1,(2+3)*4(sp)", "lw a1,20(sp)"), ("sw a1,%lo(-1)(a0)", "sw a1,-1(a0)"), ("add t6, fp, zero", "add x31, x8, x0"),
+    ] { assert encode(alias)? == encode(base)? }
+}
+
+test "every instruction with a text reads back as itself" {
+    verify.property(seed: 12, trials: 20_000) { mut t =>
+        let word = t.draw<u32>()
+        let half = word & 0xffff
+        let text = rv.disassemble(if half & 3 == 3 { word } else { half }) ?? "nop"
+        if text.starts_with(".word") || text == "nop" { return true }
+        let expected = if half & 3 == 3 { word } else { half }
+        let again = encode(text) catch { _ => return false }
+        again == expected
+    }
+}
+
+test "every compact instruction reads back as itself" {
+    for n in 0..65536 {
+        let half = n.to_u16()
+        if half & 3 == 3 { continue }
+        let .Some(c) = rv.Compact.decode(half) else { continue }
+        if c is .AdjustStack { value: 0 } { continue }
+        assert encode("$c")? == half.to_u32()
+    }
+}
+
+test "operands out of range or shape are refused" {
+    for text in [
+        "slli x1,x2,32", "srai x1,x2,-1", "lui x1,0x100000", "ori x1,x2,2048", "andi x1,x2,-2049", "jal ra,3", "bltu x1,x2,-1",
+        "lw a0,4", "sw x1,0(x32)", "fence wr,r", "csrwi mstatus,32", "csrr a0,0x1000", "csrr t1,unknown", "csrrci a0,mtvec,-1",
+        "lr.w a0,4(a2)", "sc.w a0,(a2)", "amoswap.d a0,a1,(a2)", "amomax.w.rlaq a0,a1,(a2)", "amocas.d a1,a2,(a4)",
+        "amocas.d a0,a3,(a4)", "amocas.q a0,a2,(a4)", "lr.b a0,(a1)", "sc.h a0,a1,(a2)", "bogus", "add a0,a1", "la a0,here",
+    ] { assert refuses(text) }
+    for text in [
+        "c.srli t0,8", "c.add x1,x0", "c.lui sp,1", "c.jr zero", "c.li a0,32", "c.lw a0,2(a2)", "c.swsp a0,256(sp)", "c.lw t0,0(a0)",
+        "c.addi16sp sp,0", "c.addi4spn a0,sp,-4", "c.j 2048", "c.beqz a0,-258", "c.lwsp a0,4(a0)", "c.bogus a0,1", "c.nop 1",
+    ] { assert refuses(text) }
+}
+
+test "refusals name what is wrong" {
+    let message = encode("sub x32, x1, x2") catch { e => return assert e.message == "unknown register 'x32'" }
+    assert message == 0
+}
+
+test "an alias with the wrong operands says how many it takes" {
+    let message = encode("mv a0") catch { e => return assert e.message == "mv expects 2 operands, got 1" }
+    assert message == 0
+}

@@ -1,0 +1,32 @@
+namespace ar
+
+priv fn sample(members: str) -> Vec<u8> { std.bytes.of_str("!<arch>\n$members") }
+
+test "indexes are hidden, and padding and long names are understood" {
+    let bytes = sample("/               0           0     0     0       4         `\nabcd//                                              10        `\nlongname/\n/0              0           0     0     644     3         `\nabc\n#1/4            0           0     0     644     6         `\nfilexy")
+    let all = members(bytes)?
+    assert all.len() == 2 && all[0].name == "longname" && all[1].name == "file"
+    assert all[find(all, "file")?].contents(bytes).to_vec() == ['x', 'y']
+}
+
+test "truncated and ambiguous archives are refused" {
+    let odd = "a/              0           0     0     644     1         `\nx"
+    assert members(sample(""))?.is_empty()
+    assert (try find(members(sample("$odd\n$odd\n"))?, "a")).is_err()
+    for text in [odd, "broken", odd.replace("a/", "/3"), odd.replace("1         ", "9999      ")] {
+        assert (try members(sample(text))).is_err()
+    }
+    assert (try members(b"!<thin>\n")).is_err()
+}
+
+test "the index points at the headers of the members that define each symbol" {
+    let a = kit.object("a.o", ".globl start\nstart: call external\nlocal: nop")?
+    let b = kit.object("build/long external name.o", ".weak external\nexternal: ret")?
+    let size = b.bytes.len()
+    let bytes = kit.library("lib.a", [a, b])?.bytes
+    let all = members(bytes)?
+    assert all.len() == 2 && all[1].name == "long external name.o" && all[1].size == size
+    assert std.bytes.load_u32_be(bytes, 68) == 2
+    assert std.bytes.load_u32_be(bytes, 72).to_u64() == all[0].offset - 60
+    assert std.bytes.load_u32_be(bytes, 76).to_u64() == all[1].offset - 60
+}

@@ -1,0 +1,57 @@
+namespace coverage
+
+priv fn program(code: str) -> elf.File fails { script.Error, link.Error, elf.Error } {
+    let bytes = kit.executable([kit.debug_object("demo", ".globl start\nstart: $code")?], 0, "start", link.Options { debug_lines: true })?
+    elf.File.read(bytes)?
+}
+
+priv fn cover(file: elf.File, plans: Vec<str>) -> Report fails { script.Error, elf.Error, Error } {
+    let start = sim.Machine.boot(file)?
+    let profile = Profile.new()
+    for plan in plans {
+        let m = start.clone()
+        let _ = bench.Plan.parse(plan)?.run(mut m, { _, _ => () }, { pc, tick => profile.count(pc, tick) })?
+    }
+    measure(start.bus.memory, dwarf.read_file(file)?, profile)?
+}
+
+test "plans add up without sharing device state" {
+    let file = program("li a0,0x10010000\nlw a1,0(a0)\nbeqz a1,done\nnop\ndone: ebreak")?
+    let r = cover(file, ["limit 8\nstop ebreak\ndrive 0,1,1", "limit 8\nstop ebreak\ncheck 0,1,0"])?
+    let text = r.lcov()
+    assert text.contains("TN:\nSF:demo.s\nBRDA:4,8,0,1\nBRDA:4,8,1,1\nBRF:2\nBRH:2")
+    assert text.contains("DA:2,2\nDA:3,2\nDA:4,2\nDA:5,1\nLF:4\nLH:4\nend_of_record\n")
+}
+
+test "branches that never ran differ from edges never taken" {
+    let file = program("beq zero,zero,end\nbne zero,a0,end\nend: ebreak")?
+    let text = cover(file, ["limit 4\nstop ebreak"])?.lcov()
+    assert text.contains("BRDA:2,0,0,0\nBRDA:2,0,1,1") && text.contains("BRDA:3,4,0,-\nBRDA:3,4,1,-") && text.contains("BRF:4\nBRH:1")
+}
+
+test "a macro line counts its busiest instruction and all of them" {
+    let file = program("nop\n.macro load\nli a0,0x12345\n.endm\nload\nload\nebreak")?
+    let lines = cover(file, ["limit 9\nstop ebreak"])?.files[0].lines
+    assert lines.len() == 2 && lines[1].number == 4 && lines[1].peak == 1 && lines[1].retired == 4
+}
+
+test "partial profiles and split instructions are refused" {
+    let file = program("nop\nebreak")?
+    let memory = sim.Machine.boot(file)?.bus.memory
+    let map = dwarf.read_file(file)?
+    let partial = Profile.new()
+    partial.untracked = 1
+    assert (try measure(memory, map, partial)) is .Err(.Incomplete)
+    map.rows[0].end = 2
+    assert (try measure(memory, map, Profile.new())) is .Err(.SplitInstruction { .. })
+}
+
+test "sleep and compact branches are told apart from work" {
+    let m = kit.boot("li a0,3\nloop: c.addi a0,-1\nc.bnez a0,loop\nwfi")?
+    let p = Profile.new()
+    for _ in 0..20 {
+        let pc = m.hart.pc
+        p.count(pc, m.tick()?)
+    }
+    assert p.retired == 8 && p.idle == 12 && p.sites.len() == 4 && p.sites[2].taken == 2 && p.sites[2].count == 3
+}

@@ -1,0 +1,271 @@
+namespace link
+
+priv fn map(inputs: Vec<Input>, address: u32) -> str fails { Error } {
+    plan(inputs, .Base { address, entry: .None }, Options {})?.map()?
+}
+
+priv fn refusal(inputs: Vec<Input>, target: Target, options: Options) -> str {
+    let p = plan(inputs, target.clone(), options) catch { e => return "$e" }
+    let _ = p.executable() catch { e => return "$e" }
+    ""
+}
+
+test "strong definitions replace weak ones and local names may repeat" {
+    let weak = kit.object("weak.o", ".weak put\nput: ret\nlocal: nop")?
+    let strong = kit.object("strong.o", ".globl put\nput: nop\nlocal: ret\n.bss\n.balign 32\n.zero 9")?
+    let text = map([weak, strong], 0x1000)?
+    assert text.contains("0x00001008 global put") && text.contains("0x00001020 .bss size 9")
+}
+
+test "duplicates, overflow and undefined symbols are refused by name" {
+    let a = kit.object("a.o", ".globl f\nf: nop\nret")?
+    assert refusal([a.clone(), a.clone()], kit.at(0, "f"), Options {}) == "a.o: duplicate strong definition 'f'"
+    assert refusal([a], kit.at(0xfffffffc, "f"), Options {}).contains("32-bit")
+    let strong = kit.object("strong.o", ".globl f\nf: call ext")?
+    assert refusal([strong], kit.at(0x2000, "f"), Options {}) == "strong.o: .text+0: undefined symbol 'ext'"
+}
+
+test "a problem in code with source lines names the line" {
+    let o = kit.debug_object("main", ".globl f\nf: nop\n\nbeqz a0, far")?
+    assert refusal([o], kit.at(0, "f"), Options {}) == "main.o: main.s:4: undefined symbol 'far'"
+}
+
+test "calls and addresses resolve across objects" {
+    let a = kit.object("a.o", "call f\nla a0,b\n.data\n.word f")?
+    let b = kit.object("b.o", ".globl f,b\nf: ret\n.bss\n.balign 16\nb: .zero 8")?
+    let bytes = kit.flat([a, b], 0x8000_0000)?
+    assert bytes.len() == 24 && kit.word(bytes, 4) == asm.encode("jalr ra,16(ra)")?
+    assert kit.word(bytes, 12) == asm.encode("addi a0,a0,24")? && kit.word(bytes, 20) == 0x80000010
+    let weak = kit.object("weak.o", ".weak ext\n.data\n.word ext")?
+    assert kit.word(kit.flat([weak], 0x2000)?, 0) == 0
+    let device = kit.object("defs", ".globl DEVICE\n.equiv DEVICE,0x10000000")?
+    assert kit.word(kit.flat([kit.object("body", ".word DEVICE")?, device], 0x1000)?, 0) == 0x10000000
+}
+
+test "address pairs carry and share their anchor" {
+    let far = kit.assemble_at("la a0,item\n.data\n.space 2040\nitem: .word 123", 0x8000_0000)?
+    assert kit.word(far, 0) == asm.encode("auipc a0,1")? && kit.word(far, 4) == asm.encode("addi a0,a0,-2048")?
+    let back = kit.assemble("func: ret\ncall t0,func\ntail func")?
+    for (at, text) in [(4u64, "auipc t0,0"), (8, "jalr t0,-4(t0)"), (12, "auipc t1,0"), (16, "jalr zero,-12(t1)")] {
+        assert kit.word(back, at) == asm.encode(text)?
+    }
+    let parts = kit.assemble_at("lui t0,%hi(dest)\nlw a0,%lo(dest)(t0)\nsw a1,%lo(dest+4)(t0)\n.data\ndest: .word 0,0", 0x10800)?
+    for (at, text) in [(0u64, "lui t0,17"), (4, "lw a0,-2036(t0)"), (8, "sw a1,-2032(t0)")] {
+        assert kit.word(parts, at) == asm.encode(text)?
+    }
+    let shared = kit.assemble("nop\na: auipc t0,%pcrel_hi(dest)\nsw a1,%pcrel_lo(a)(t0)\nlw a0,%pcrel_lo(a)(t0)\ndest: .word 1")?
+    assert kit.word(shared, 8) == asm.encode("sw a1,12(t0)")? && kit.word(shared, 12) == asm.encode("lw a0,12(t0)")?
+}
+
+test "compact jumps reach their targets or say how far they are" {
+    let source = ".global start\nc.nop\nstart: c.li a0,3\nagain: c.addi a0,-1\nc.bnez a0,again\nc.j done"
+    let a = kit.object("a.o", source)?
+    let b = kit.object("b.o", ".global done\ndone: ebreak")?
+    let m = sim.Machine.boot(elf.File.read(kit.executable([a, b], 0x1000, "start", Options {})?)?)?
+    assert m.hart.pc == 0x1002 && m.run(20) is .Breakpoint && m.hart.pc == 0x100c && m.hart.retired == 8
+    assert kit.complaint("c.j where\n.space 2046\nwhere: c.nop").contains("outside -2048..2046")
+    assert kit.complaint("where: c.bnez a0,where+1").contains("not a multiple of 2")
+}
+
+test "executables split code, data and zeroed storage" {
+    let input = kit.object("device.o", ".global boot\nboot: ret\n.data\n.word boot\n.bss\n.balign 16\n.zero 32")?
+    let file = elf.File.read(kit.executable([input], 0x1000, "boot", Options {})?)?
+    let segments = file.segments()?
+    assert file.kind == .Executable && file.entry == 4096 && segments.len() == 3
+    assert segments[0].flags == 5 && segments[1].flags == 6
+    assert segments[2].file_size == 0 && segments[2].memory_size == 32 && segments[2].address == 0x1010
+    assert kit.word(file.contents(file.sections[3]), 0) == 4096
+}
+
+test "the entry must be global code" {
+    let input = kit.object("a.o", "boot: ret\n.data\n.global value\nvalue: .word 0")?
+    for entry in ["boot", "value", "absent"] {
+        assert refusal([input.clone()], kit.at(0x2000, entry), Options {}).starts_with("entry '$entry'")
+    }
+}
+
+test "architecture attributes join those of all inputs" {
+    let a = kit.object("a", ".globl start\nstart: c.nop\nfence.i\nret")?
+    let b = kit.object("b", "csrr a1,mcycle\nmul a0,a1,a2")?
+    let e = rv.Extensions {}
+    elf.File.read(kit.executable([a, b], 0x1000, "start", Options {})?)?.extensions(mut e)?
+    assert e.compact && e.multiply && e.csr && e.fence_instructions && !e.atomic
+}
+
+test "libraries give only the members that are needed, through cycles" {
+    let start = kit.object("start.o", ".global start\nstart: call f\nebreak")?
+    let f = kit.object("f.o", ".global f\nf: c.li a0,13\nc.jr ra\n.data\n.word start")?
+    let unused = kit.object("dead.o", ".global dead\ndead: call missing")?
+    let one = kit.library("one.a", [unused, start])?
+    let two = kit.library("two.a", [f])?
+    let p = plan([two, one], kit.at(0x1000, "start"), Options {})?
+    let file = elf.File.read(p.executable()?)?
+    let m = sim.Machine.boot(file)?
+    assert m.run(12) is .Breakpoint && m.hart.registers[10] == 13 && file.is_compact() && !file.inspect().contains("dead")
+    let text = p.map()?
+    assert text.contains("entry needs start from one.a(start.o)") && text.contains("one.a(start.o) needs f from two.a(f.o)")
+}
+
+test "objects come before libraries, the first member wins and weak references pull nothing" {
+    let root = kit.object("root.o", "call f")?
+    let a = kit.object("a.o", ".global f\nf: li a0,2")?
+    let b = kit.object("b.o", ".global f\nf: li a0,3")?
+    let lib = kit.library("lib.a", [a, b.clone()])?
+    assert kit.word(kit.flat([root.clone(), lib.clone()], 0)?, 8) == asm.encode("addi a0,zero,2")?
+    assert kit.word(kit.flat([root, lib, b], 0)?, 8) == asm.encode("addi a0,zero,3")?
+    let weak = kit.object("a.o", ".weak optional\n.data\n.word optional")?
+    let optional = kit.library("lib.a", [kit.object("b.o", ".global optional\noptional: ret")?])?
+    assert kit.flat([optional, weak], 0x2000)? == [0, 0, 0, 0]
+}
+
+test "collection follows calls, data and cycles and forgets the rest" {
+    let start = kit.object("start", ".global start\nstart: call f\nebreak\n.section .text.dead\ncall missing")?
+    let lib = kit.object("lib", ".section .text.f\n.globl f\nf: la a0,ptr\nlw a0,0(a0)\nret\n.section .data.ptr\nptr: .word f\n.section .bss.dead\n.zero 32")?
+    let p = plan([start, lib], kit.at(0x1000, "start"), Options { collect: true })?
+    let m = sim.Machine.boot(elf.File.read(p.executable()?)?)?
+    assert m.run(32) is .Breakpoint && m.hart.registers[10] == 0x100c && m.bus.memory.regions.len() == 2
+    assert p.discarded == ["start .text.dead size 8", "lib .bss.dead size 32"]
+}
+
+test "retained sections and kept symbols survive collection" {
+    let a = kit.object("start", ".global start\nstart: ret\n.section .rodata.vectors,\"aR\"\n.word handler\n.section .text.irq\nhandler: mret")?
+    let b = kit.object("hooks", ".global hook\nhook: nop\n.section .text.dead\n.global dead\ndead: ret")?
+    let options = Options { collect: true, keep: ["hook"] }
+    let file = elf.File.read(kit.executable([a, kit.library("lib.a", [b])?], 0x1000, "start", options)?)?
+    let text = file.inspect()
+    assert text.contains("hook") && text.contains("handler") && !text.contains("dead")
+    let input = kit.object("a", ".global start\nstart: call missing")?
+    for name in ["start", "typo"] {
+        assert refusal([input.clone()], kit.at(0, "start"), Options { collect: true, keep: [name.clone()] }).contains("missing")
+    }
+    let nothing = plan([input], .Base { address: 0, entry: .None }, Options { collect: true }) catch { _ => return }
+    assert nothing.units.is_empty()
+}
+
+test "a discarded high part cannot answer for a live one" {
+    let source = ".section .text.dead\nla a1,missing\n.section .text.start\n.globl start\nstart: la a0,item\nebreak\n.data\nitem: .word 123"
+    let bytes = kit.executable([kit.object("a", source)?], 0, "start", Options { collect: true })?
+    let m = sim.Machine.boot(elf.File.read(bytes)?)?
+    assert m.run(4) is .Breakpoint && m.hart.registers[10] == 12
+}
+
+test "two high parts cannot share an address" {
+    let input = kit.object("a", ".global start\nstart: la a0,dest\nebreak\n.data\ndest: .word 2")?
+    for section in elf.File.read(input.bytes.clone())?.sections {
+        if section.kind != .Rela { continue }
+        input.bytes.put_u32_le(section.offset + 12, 0)
+        input.bytes.put_u32_le(section.offset + 16, kit.word(input.bytes, section.offset + 4))
+    }
+    assert refusal([input], kit.at(0, "start"), Options {}).contains("duplicate PCREL_HI20")
+}
+
+test "a board splits addresses and defines its startup symbols" {
+    let source = ".global _start\n_start: ret\n.rodata\n.byte 5\n.data\n.balign 16\n.word 123\n.bss\n.balign 8\n.zero 10"
+    let text = plan([kit.object("a", source)?], .Board(kit.sparrow()?), Options {})?.map()?
+    assert text.contains("flash 20/262144 bytes") && text.contains("ram static 32 heap 61408 stack 4096 bytes")
+    assert text.contains("0x20000000 .data size 4 align 16 load 0x08000010")
+    assert text.contains("0x20000012 global __bss_end") && text.contains("0x20010000 global __stack_top")
+    let relocated = ".global _start\n_start: la a0,dest\nebreak\n.data\ndest: .word dest+4,__data_load,__stack_top"
+    let p = plan([kit.object("startup", relocated)?], .Board(kit.sparrow()?), Options {})?
+    let bytes = p.image()?
+    assert bytes.len() == 24 && kit.word(bytes, 12) == 0x20000004 && kit.word(bytes, 16) == 0x0800000c && kit.word(bytes, 20) == 0x20010000
+    let data = elf.File.read(p.executable()?)?.segments()?[1]
+    assert data.address == 0x20000000 && data.physical == 0x0800000c
+}
+
+test "RAM below flash works, and overflow and stolen names do not" {
+    let low = board.Board.parse("flash 0x80000000,16K\nram 0,64K\nstack 1K\nentry _start")?
+    let input = kit.object("a", ".globl _start\n_start: c.ebreak\n.data\n.balign 8\n.word _start,__bss_start\n.bss\n.zero 128")?
+    let bytes = plan([input], .Board(low), Options {})?.image()?
+    assert bytes.len() == 16 && kit.word(bytes, 8) == 0x80000000 && kit.word(bytes, 12) == 8
+    let small = board.Board.parse("flash 0,16\nram 0x1000,64\nstack 32\nentry start")?
+    for (rest, why) in [
+        (".data\n.zero 13", "flash overflow by 1 bytes"), (".bss\n.zero 33", "RAM overflow by 16 bytes")
+        (".globl __stack_top\n__stack_top: nop", "'__stack_top' is reserved for the board but already defined"),
+    ] { assert refusal([kit.object("a", ".globl start\nstart: ret\n$rest")?], .Board(small.clone()), Options {}) == why }
+}
+
+test "dead storage does not count against the board" {
+    let input = kit.object("a", ".global _start\n_start: ebreak\n.section .bss.unused\n.zero 128")?
+    let small = board.Board.parse("flash 0,32\nram 0x1000,64\nstack 32\nentry _start")?
+    let p = plan([input], .Board(small.clone()), Options { collect: true })?
+    let text = p.map()?
+    assert text.contains("discard a .bss.unused size 128") && text.contains("ram static 0 heap 32 stack 32 bytes")
+    let m = sim.Machine.reset(elf.File.read(p.executable()?)?, small)?
+    assert m.run(4) is .Breakpoint
+}
+
+priv fn aligned_unit(source: str, pads: Vec<(u64, i32)>) -> Unit fails { script.Error, elf.Error } {
+    let o = kit.object("aligned.o", source)?
+    let unit = Unit.read("aligned.o", move o.bytes)?
+    for (offset, addend) in pads { unit.file.relocations.push(elf.Relocation { section: 1, offset, kind: .Align, symbol: 0, addend }) }
+    unit.pads = find_pads(unit.file, unit.groups)?
+    unit
+}
+
+test "alignment pads shrink and move everything behind them" {
+    let source = ".balign 16\ncall foo\nc.nop\nc.nop\nnop\nnop\nnop\nc.nop\nc.nop\nnop\nfoo: c.ebreak"
+    let unit = aligned_unit(source, [(26, 6), (10, 14)])?
+    let pads = unit.pads[1]
+    assert pads[0].keep == 6 && pads[1].keep == 6
+    assert settled_offset(pads, 10) == 10 && settled_offset(pads, 23) == 16 && settled_offset(pads, 32) == 24
+    let image: Vec<u8> = []
+    push_settled(mut image, unit.file.contents(unit.file.sections[1]), pads)
+    assert image.len() == 26 && kit.word(image, 10) == 19 && kit.half(image, 14) == 1
+    let foo = [s.clone() for s in unit.file.symbols if s.name == "foo"]
+    assert unit.place_symbol(foo[0])?.value == 24
+}
+
+test "pads hold only NOPs and no relocation" {
+    let refused: Option<Unit> = try aligned_unit(".balign 8\naddi a0,a1,7\nnop", [(0, 4)])
+    assert refused is .None
+    let pads = [Pad { start: 8, size: 12 }]
+    assert !overlaps_pad(pads, 0, 8) && !overlaps_pad(pads, 20, 4) && overlaps_pad(pads, 6, 4)
+    let unit = aligned_unit(".balign 8\nnop\n.half 1\n.word 19\n.word 0x00100073", [(4, 6)])?
+    let image: Vec<u8> = []
+    push_settled(mut image, unit.file.contents(unit.file.sections[1]), unit.pads[1])
+    assert !unit.file.is_compact() && image.len() == 12 && kit.word(image, 4) == 19 && kit.word(image, 8) == 0x00100073
+}
+
+test "line tables follow archives and collection, even at address zero" {
+    let startup = kit.debug_object("boot", ".globl start\nstart: call work\nebreak")?
+    let work = kit.debug_object("worker", ".section .text.dead\nnop\n.section .text.work\n.globl work\nwork: ret")?
+    let dead = kit.debug_object("unused", ".globl unused\nunused: ret")?
+    let options = Options { debug_lines: true, collect: true }
+    let bytes = kit.executable([startup, kit.library("lib.a", [work, dead])?], 0, "start", options)?
+    let text = dwarf.read_file(elf.File.read(bytes.clone())?)?.listing()
+    assert text.contains("0x00000000 0x00000008 S boot.s:2:0") && text.contains("0x0000000c 0x00000010 S worker.s:5:0")
+    assert !text.contains("worker.s:2:") && !text.contains("unused")
+    let s = kit.open(bytes)?
+    assert s.execute("break-line worker.s,5")?.contains("<work>") && s.execute("continue")?.starts_with("breakpoint")
+    assert s.execute("step-line")?.contains("boot.s:3:0")
+}
+
+test "broken line relocations matter only when lines are wanted" {
+    let o = kit.debug_object("bad", ".globl start\nstart: ebreak")?
+    let sections = elf.File.read(o.bytes.clone())?.sections
+    let table = [s.offset for s in sections if s.name == ".rela.debug_line"][0]
+    let lines = Options { debug_lines: true }
+    let other = o.clone()
+    other.bytes[table + 4] = 37
+    assert refusal([other.clone()], kit.at(0, "start"), Options {}) == ""
+    assert refusal([other], kit.at(0, "start"), lines).contains("bad.o: unsupported R_RISCV_SUB8 in .debug_line")
+    o.bytes.put_u32_le(table, 36)
+    assert refusal([o], kit.at(0, "start"), lines).contains("address relocation outside")
+}
+
+test "paired line deltas patch one unaligned field" {
+    let o = kit.debug_object("step", "first: nop\nlast: ret")?
+    let file = elf.File.read(move o.bytes)?
+    let section = file.relocations[0].section
+    let last = file.symbols.find_index { s => s.name == "last" } ?? 0
+    let first = file.symbols.find_index { s => s.name == "first" } ?? 0
+    let add = elf.Relocation { section, offset: 1, kind: .Add16, symbol: last, addend: 2 }
+    let sub = elf.Relocation { section, offset: 1, kind: .Sub16, symbol: first, addend: 1 }
+    let data: Vec<u8> = [0xaa, 0xfe, 0, 0xbb]
+    patch_delta(mut data, file, add, sub)?
+    assert data == [0xaa, 0x03, 0x01, 0xbb]
+    assert (try patch_delta(mut data, file, add, elf.Relocation { offset: 2, ..sub })).is_err()
+    assert (try patch_delta(mut data, file, elf.Relocation { addend: 65536, ..add }, sub)).is_err()
+    assert data == [0xaa, 0x03, 0x01, 0xbb]
+}

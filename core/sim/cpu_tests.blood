@@ -1,0 +1,155 @@
+namespace sim
+
+priv fn registers(source: str) -> [u32; 32] fails { script.Error, link.Error, elf.Error } {
+    let m = kit.boot(source)?
+    let stop = m.run(400)
+    assert stop is .Breakpoint
+    m.hart.registers
+}
+
+test "arithmetic wraps and shifts use five bits" {
+    let r = registers("addi x0,x0,7\nli a0,-1\naddi a1,a0,1\nli a2,36\nsll a3,a0,a2\nsrai a4,a3,2\nslt a5,a0,a1\nsltu a6,a0,a1\nauipc a7,1\nebreak")?
+    assert r[0] == 0 && r[10] == 0xffffffff && r[11] == 0 && r[13] == 0xfffffff0 && r[14] == 0xfffffffc
+    assert r[15] == 1 && r[16] == 0 && r[17] == 0x80001020
+}
+
+test "products and quotients treat signs and edges as the manual says" {
+    for (op, a, b, result) in [
+        (rv.Alu.Mul, 0xffffffffu32, 0xffffffffu32, 1u32), (.Mulh, 0xffffffff, 0xffffffff, 0), (.Mulhsu, 0xffffffff, 0xffffffff, 0xffffffff)
+        (.Mulhu, 0xffffffff, 0xffffffff, 0xfffffffe), (.Mulh, 0x80000000, 0x80000000, 0x40000000), (.Div, 0xfffffff9, 3, 0xfffffffe)
+        (.Rem, 0xfffffff9, 3, 0xffffffff), (.Rem, 7, 0xfffffffd, 1), (.Div, 0x80000000, 0xffffffff, 0x80000000)
+        (.Rem, 0x80000000, 0xffffffff, 0), (.Div, 17, 0, 0xffffffff), (.Divu, 17, 0, 0xffffffff), (.Rem, 17, 0, 17), (.Remu, 17, 0, 17),
+    ] { assert op.apply(a, b) == result }
+}
+
+test "arithmetic agrees with 64-bit integers" {
+    verify.property(seed: 801, trials: 5000) { mut t =>
+        let edges: [u32; 7] = [0, 1, 31, 32, 0x7fffffff, 0x80000000, 0xffffffff]
+        let a = if t.pick(3) == 0 { edges[t.pick(7)] } else { t.draw<u32>() }
+        let b = if t.pick(3) == 0 { edges[t.pick(7)] } else { t.draw<u32>() }
+        let (x, y) = (a.to_i32().to_i64(), b.to_i32().to_i64())
+        let shift = b & 31
+        for (op, wide) in [
+            (rv.Alu.Add, x + y), (.Sub, x - y), (.Sll, a.to_i64() << shift.to_i64()), (.Srl, a.to_i64() >> shift.to_i64())
+            (.Sra, x >> shift.to_i64()), (.Slt, if x < y { 1 } else { 0 }), (.Sltu, if a < b { 1 } else { 0 }), (.Mulh, (x * y) >> 32)
+            (.Div, if y == 0 { -1 } else { x / y }), (.Rem, if y == 0 { x } else { x % y }), (.And, x & y), (.Or, x | y), (.Xor, x ^ y),
+        ] {
+            if op.apply(a, b) != wide.to_u32() { return false }
+        }
+        true
+    }
+}
+
+test "loads and stores extend, and touch only their bytes" {
+    let r = registers("la t0,buf\nli a1,-1\nsw a1,0(t0)\nlb t1,0(t0)\nlbu t2,1(t0)\nlh t3,2(t0)\nlhu t4,0(t0)\nsb zero,1(t0)\nlw a0,0(t0)\nebreak\n.data\nbuf: .word 0")?
+    assert r[6] == 0xffffffff && r[7] == 255 && r[28] == 0xffffffff && r[29] == 65535 && r[10] == 0xffff00ff
+}
+
+test "jumps keep their return address and only taken targets must be aligned" {
+    let m = kit.boot("li a0,3\ncall loop\nbne zero,zero,2\njal ra,2\nloop: addi a0,a0,-1\nbnez a0,loop\nret")?
+    assert m.run(11) is .Limit && m.hart.registers[10] == 0 && m.hart.pc == 0x80000010
+    let stop = m.run(1)
+    assert kit.fault_number(stop) == 0 && stop is .Fault(f) && f.value == 0x80000012
+    assert m.hart.registers[1] == 0x8000000c
+}
+
+test "an illegal instruction changes nothing" {
+    let m = kit.boot("li a0,5\n.word 0x02051513")?
+    let stop = m.run(5)
+    assert stop is .Fault(f) && f.cause == .Illegal && f.value == 0x02051513
+    assert m.hart.pc == 0x80000004 && m.hart.retired == 1 && m.hart.registers[10] == 5
+}
+
+test "faults and stops do not retire" {
+    for (source, cause) in [("lw zero,0(zero)", 5u32), ("ebreak", 3), ("ecall", 11)] {
+        let m = kit.boot(source)?
+        assert kit.fault_number(m.run(1)) == cause && m.hart.retired == 0 && m.hart.pc == 0x80000000
+    }
+}
+
+test "compact and full instructions mix" {
+    let m = kit.boot("c.jal go\nebreak\ngo: c.li a0,3\nc.jr ra")?
+    assert m.run(10) is .Breakpoint && m.hart.registers[1] == 0x80000002 && m.hart.registers[10] == 3 && m.hart.retired == 3
+    assert m.hart.read_csr(m.bus, 0x301) == .Some(0x40001105)
+    let bad = kit.boot(".option rvc\n.half 0,1")?
+    assert bad.run(1) is .Fault(f) && f.cause == .Illegal && f.value == 0 && bad.hart.pc == 0x80000000
+}
+
+test "a limit pauses and the next run goes on" {
+    let m = kit.boot("loop: addi a0,a0,1\nj loop")?
+    assert m.run(11) is .Limit && m.hart.registers[10] == 6
+    assert m.run(5) is .Limit && m.hart.retired == 16 && m.hart.registers[10] == 8
+}
+
+test "serial output keeps zeros and the report says where it stopped" {
+    let m = kit.boot("li t0,0x10000000\nli a0,65\nsb a0,0(t0)\nsb zero,0(t0)\nebreak")?
+    let stop = m.run(20)
+    assert m.bus.uart.sent == [65, 0] && m.report(stop) == "breakpoint pc=0x80000010 retired=4 a0=0x00000041"
+}
+
+test "no word makes the machine trap in Blood" {
+    let start = kit.boot("nop\nnop")?
+    verify.property(seed: 99, trials: 20_000) { mut t =>
+        let m = start.clone()
+        m.bus.memory.is_compact = t.pick(2) == 0
+        m.bus.memory.regions[0].data.put_u32_le(0, t.draw<u32>())
+        for i in 1..32 { m.hart.registers[i] = if t.pick(2) == 0 { t.draw<u32>() } else { 0x8000_0000 + t.pick(16).to_u32() } }
+        let _ = m.run(3)
+        m.hart.registers[0] == 0
+    }
+}
+
+test "programs load with permissions, zeroed storage and no overlap" {
+    let bytes = kit.firmware_bytes("ebreak\n.bss\n.zero 16")?
+    let file = elf.File.read(bytes.clone())?
+    let memory = Memory.load(file)?
+    assert memory.regions.len() == 2 && memory.regions[1].data == Vec.zeroed_u8(16)
+    assert elf.describe_segments(file.entry, file.segments()?).contains("0x80000000 r-x file 4 memory 4")
+    for at in [24u64, 28, 56, 68, 72, 80, 92] {
+        let bad = bytes.clone()
+        bad.put_u32_le(at, if at == 92 { 0x80000000 } else { 0xffffffff })
+        let loaded: Option<Machine> = try Machine.boot(elf.File.read(bad)?)
+        assert loaded is .None
+    }
+}
+
+test "memory is little-endian and failed writes leave it alone" {
+    let memory = kit.boot("ret\n.data\n.word 0")?.bus.memory
+    let at: u32 = 0x80000004
+    memory.write(at, .Word, 0x11223344)?
+    memory.write(at + 1, .Byte, 0x55)?
+    memory.write(at + 2, .Half, 0xaabb)?
+    assert memory.read(at, .Word)? == 0xaabb5544
+    for (address, cause) in [(at - 4, Cause.StoreAccess), (at + 1, .StoreMisaligned), (at + 8, .StoreAccess)] {
+        let found = try { memory.write(address, .Word, 0)?; Cause.Illegal } catch { Fault { cause, .. } => cause }
+        assert found == cause
+    }
+    assert memory.read(at, .Word)? == 0xaabb5544 && (try memory.read_as(at, .Word, .Fetch)).is_err()
+}
+
+test "a cold start loads flash and leaves RAM unset" {
+    let b = kit.sparrow()?
+    let file = kit.on_board(".globl _start\n_start: ebreak\n.data\n.word 1234\n.bss\n.zero 16")?
+    let m = Machine.reset(file, b)?
+    assert kit.memory_word(m, b.flash.base + 4)? == 1234 && kit.memory_word(m, b.flash.base + 8)? == 0xffffffff
+    assert kit.memory_word(m, b.ram.base)? == 0xa5a5a5a5 && kit.memory_word(m, b.ram.base + b.ram.size - 4)? == 0xa5a5a5a5
+    for physical in [b.flash.base, b.flash.base + b.flash.size, b.ram.base] {
+        let bytes = file.bytes.clone()
+        bytes.put_u32_le(84 + 12, physical)
+        assert (try Machine.reset(elf.File.read(bytes)?, b)).is_err()
+    }
+}
+
+test "programmer images start on an entry that is fully programmed" {
+    let b = kit.sparrow()?
+    let firmware = image.Image { entry: .Some(0x08000002) }
+    firmware.add(0x08000002, [13, 69, 2, 144])?
+    let m = Machine.boot_image(image.Image.read(firmware.to_intel())?, b, .Rv32imc)?
+    assert m.run(4) is .Breakpoint && m.hart.registers[10] == 3 && m.bus.memory.read(b.flash.base, .Half)? == 0xffff
+    assert (try Machine.boot_image(firmware, b, .Rv32im)).is_err()
+    for entry in [0x08000000u32, 0x08000004] {
+        let short = image.Image { entry: .Some(entry) }
+        short.add(0x08000000, [19, 0])?
+        assert (try Machine.boot_image(short, b, .Rv32imc)).is_err()
+    }
+}

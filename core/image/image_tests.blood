@@ -1,0 +1,98 @@
+namespace image
+
+priv fn sample(entry: Option<u32>, parts: Vec<(u32, Vec<u8>)>) -> Image fails { Error } {
+    let image = Image { entry }
+    for (address, data) in parts { image.add(address, data)? }
+    image.finish()?
+    image
+}
+
+test "ranges are sorted, joined and flattened with a chosen fill" {
+    let image = sample(.None, [(12, [4, 5]), (9, [1]), (11, [3])])?
+    assert image.ranges.len() == 2 && image.ranges[1].data.len() == 3 && image.flatten(9, 0xff)? == [1, 255, 3, 4, 5]
+}
+
+test "distant bytes cost nothing until they are flattened" {
+    let image = sample(.None, [(0xffffffff, [9]), (0, [1])])?
+    assert image.describe().contains("0xffffffff..0xffffffff") && (try image.flatten(0, 0)).is_err()
+    assert (try sample(.None, [(0, [1, 2]), (1, [3])])).is_err()
+}
+
+test "an executable gives its physical bytes without .bss" {
+    let image = Image.from_elf(kit.on_board(".global _start\n_start: ebreak\n.data\n.balign 16\n.byte 2,3\n.bss\n.zero 40")?)?
+    assert image.size() == 6 && image.ranges[1].address == 0x08000010 && image.entry == .Some(0x08000000)
+}
+
+test "both Intel address forms mean the same physical addresses" {
+    let linear = read_intel(":020000040800F2\r\n:03001000010203e7\r\n:0400000508000000EF\r\n:00000001FF\r\n", 0)?
+    assert linear.entry == .Some(0x08000000) && linear.ranges[0].address == 0x08000010
+    let segment = read_intel(":020000021234B6\n:03001000010203e7\n:0400000312340010A3\n:00000001FF", 0)?
+    assert segment.entry == .Some(0x12350) && segment.ranges[0].address == 0x12350
+}
+
+test "damaged Intel records name their line" {
+    for bad in [
+        ":0200010001FC", ":010000000100", ":00000000", ":010000000GFF", ":00000001FF\n:00000001FF"
+        ":0400000508000000EF\n:0400000508000000EF",
+    ] {
+        let message = try { read_intel(":03001000010203E7\n$bad\n:00000001FF", 0)?; "" } catch { e => "$e" }
+        assert message.starts_with("Intel HEX line")
+    }
+}
+
+test "S-records of every width agree and their counts are checked" {
+    let a = read_motorola("S0030000FC\nS104001041AA\nS5030001FB\nS9030010EC", 0)?
+    let b = read_motorola("S20501001041A8\nS604000001FA\nS804010010EA", 0)?
+    let c = read_motorola("S3060100001041A7\nS70501000010E9", 0)?
+    assert a.entry == .Some(16) && b.entry == .Some(0x10010) && c.entry == .Some(0x1000010)
+    assert a.ranges[0].data == [65] && b.ranges[0].data == [65] && c.ranges[0].data == [65]
+    for bad in ["S5030002FA", "S804010010EA", "S0030000FC", "S20501001041A8", "S104001041AB"] {
+        let message = try { read_motorola("S104001041AA\n$bad\nS9030010EC", 0)?; "" } catch { e => "$e" }
+        assert message.starts_with("S-record line 2")
+    }
+}
+
+test "written records are the ones programmers expect" {
+    let split = sample(.Some(65534), [(65534, [1, 2, 3, 4]), (0xffffffff, [5])])?.to_intel()
+    assert split.view_of().starts_with(b":02FFFE000102FE\r\n:020000040001F9\r\n")
+    let text = sample(.Some(0x1000010), [(0x1000010, [65])])?.to_motorola()?
+    assert text == std.bytes.of_str("S0030000FC\r\nS3060100001041A7\r\nS5030001FB\r\nS70501000010E9\r\n")
+    assert (try sample(.None, [(0, [65])])?.to_motorola()).is_err()
+}
+
+test "every image survives both formats" {
+    verify.property(seed: 5, trials: 300) { mut t =>
+        let image = Image { entry: .Some(t.draw<u32>()) }
+        let address: u64 = t.pick(0x20000)
+        for _ in 0..1 + t.pick(6) {
+            let data = [t.draw<u8>() for _ in 0..1 + t.pick(70)]
+            image.add(address.to_u32(), data) catch { _ => return false }
+            address += data.len() + t.pick(0x9000)
+        }
+        let srec = image.to_motorola() catch { _ => return false }
+        for bytes in [image.to_intel(), srec] {
+            let again = Image.read(bytes) catch { _ => return false }
+            compare(image, again) catch { _ => return false }
+        }
+        true
+    }
+}
+
+test "comparison names the first byte or entry that differs" {
+    let a = sample(.Some(0), [(0, [1, 2, 3]), (0xffffffff, [0xff])])?
+    let cases: Vec<(Option<u32>, Vec<u8>, str)> = [
+        (.Some(0), [1, 2, 4], "byte at 0x00000002: expected 3, got 4"), (.Some(0), [1, 2], "missing byte at 0x00000002")
+        (.Some(0), [1, 2, 3, 4], "unexpected byte at 0x00000003"), (.None, [1, 2, 3], "entry mismatch: expected 0x00000000, got unspecified"),
+    ]
+    for (entry, data, message) in cases {
+        let b = sample(entry, [(0, data.clone()), (0xffffffff, [0xff])])?
+        let found = try { compare(a, b)?; "" } catch { e => "$e" }
+        assert found == message
+    }
+}
+
+test "text images may start with blank lines" {
+    assert Image.read(b"\r\n  S104001041AA\nS9030010EC\n")?.entry == .Some(16)
+    let message = try { Image.read(b"\n\nS104001041AA\nbad\n")?; "" } catch { e => "$e" }
+    assert message.starts_with("S-record line 4")
+}

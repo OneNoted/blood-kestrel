@@ -1,0 +1,68 @@
+namespace sim
+
+priv const TURNS: Schedule = Schedule { quantum: 1, seed: 0 }
+
+test "harts share memory and serial and keep their registers" {
+    let source = "csrr a0,mhartid\nla a1,item\nli a2,1\namoadd.w a3,a2,(a1)\naddi a4,a0,65\nli t0,0x10000000\nsb a4,0(t0)\nebreak\n.data\nitem: .word 0"
+    let c = Cluster.boot(kit.firmware(source)?, HartCount(4))?
+    for _ in 0..9 {
+        for id in 0..4 { c.tick(id)? }
+    }
+    assert !c.is_running() && c.ticks == 32 && c.bus.time == 32 && c.bus.uart.sent == b"ABCD"
+    assert c.bus.memory.read(c.members[0].hart.registers[11], .Word)? == 4
+    for id in 0..4 {
+        let hart = c.members[id].hart
+        assert hart.registers[10].to_u64() == id && hart.registers[13].to_u64() == id && hart.retired == 8 && hart.cycles == 8
+    }
+}
+
+test "a claim by one hart breaks the reservation of the other" {
+    let source = "la a0,item\nlr.w a1,(a0)\naddi a1,a1,1\nsc.w a2,a1,(a0)\nebreak\n.data\nitem: .word 9"
+    let c = Cluster.boot(kit.firmware(source)?, HartCount(2))?
+    for _ in 0..5 {
+        c.tick(0)?
+        c.tick(1)?
+    }
+    assert c.members[0].claims == 1 && c.members[1].failed_claims == 1 && c.members[1].invalidations == 1
+    assert c.members[1].hart.registers[12] == 1 && c.bus.memory.read(c.members[0].hart.registers[10], .Word)? == 10
+}
+
+test "only an overlapping store breaks a reservation" {
+    for (offset, broken) in [(3u64, 1u64), (4, 0)] {
+        let source = "la a0,item\ncsrr a1,mhartid\nbnez a1,write\nlr.w a2,(a0)\nsc.w a3,a1,(a0)\nebreak\nwrite: sb zero,$offset(a0)\nebreak\n.data\nitem: .word 9,0"
+        let c = Cluster.boot(kit.firmware(source)?, HartCount(2))?
+        for id in 0..2 {
+            for _ in 0..5 { c.tick(id)? }
+        }
+        c.tick(0)?
+        assert c.members[0].failed_claims == broken && c.members[0].invalidations == broken
+    }
+}
+
+test "every increment commits once, whatever the turns" {
+    let file = kit.firmware("la t0,item\nretry: lr.w.aq t1,(t0)\naddi t1,t1,1\nsc.w.rl t2,t1,(t0)\nbnez t2,retry\nebreak\n.data\nitem: .word 0")?
+    let c = Cluster.boot(file, HartCount(4))?
+    assert c.run(1_000_000, TURNS)? && c.bus.memory.read(c.members[0].hart.registers[5], .Word)? == 4
+    for i in 0..4 { assert c.members[i].claims == 1 && c.members[i].failed_claims == i && c.members[i].invalidations == i }
+    let calm = Cluster.boot(file, HartCount(4))?
+    assert calm.run(1_000_000, Schedule { quantum: 10, seed: 0 })? && calm.members.all { m => m.failed_claims == 0 }
+}
+
+test "a seed repeats its schedule" {
+    let file = kit.firmware("csrr a0,mhartid\naddi a0,a0,65\nli t0,0x10000000\nsb a0,0(t0)\nebreak")?
+    for seed in [11u32, 50, 0xffffffff] {
+        let schedule = Schedule { quantum: 7, seed }
+        let a = Cluster.boot(file, HartCount(8))?
+        let b = Cluster.boot(file, HartCount(8))?
+        assert a.run(1000, schedule)? && b.run(1000, schedule)? && a.bus.uart.sent == b.bus.uart.sent
+        assert a.bus.uart.sent.len() == 8 && a.ticks == 32 && a.report(schedule) == b.report(schedule)
+    }
+}
+
+test "limits end sleep and faults name their hart" {
+    let c = Cluster.boot(kit.firmware("wfi")?, HartCount(3))?
+    assert !c.run(19, TURNS)? && c.ticks == 19 && c.members[0].hart.cycles == 7
+    let bad = Cluster.boot(kit.firmware("csrr a0,mhartid\nbeqz a0,done\nlw t0,0(zero)\ndone: ebreak")?, HartCount(2))?
+    let message = try { bad.run(100, TURNS)?; "" } catch { e => "$e" }
+    assert message.starts_with("hart 1 tick") && message.contains("cause=5")
+}

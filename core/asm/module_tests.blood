@@ -1,0 +1,124 @@
+namespace asm
+
+test "li carries a negative low half and labels follow the expansion" {
+    let bytes = kit.assemble("j done\nli a0,0x7fffffff\nli a1,0xfffff800\nli a2,0x80000000\ndone: ret")?
+    let words = ["jal zero,20", "lui a0,0x80000", "addi a0,a0,-1", "addi a1,zero,-2048", "lui a2,0x80000", "ret"]
+    assert bytes.len() == 4 * words.len()
+    for i in 0..words.len() { assert kit.word(bytes, 4 * i) == encode(words[i])? }
+}
+
+test "source and listing agree" {
+    let bytes = kit.assemble("add ra,sp,gp\r\n\nsra\ta0,a1,a2 # example\n")?
+    assert bytes == b"\xb3\x00\x31\x00\x33\xd5\xc5\x40"
+    let source = "c.nop\naddi a0,a1,101\nc.li a0,-32\nc.addi t0,1\nc.lui a0,0xfffff\nc.mv t1,t0\nc.sub a1,a2\nc.andi s0,-2\nc.jr ra\nc.ebreak"
+    let module = assemble(source)?
+    assert module.sections[0].data.len() == 22 && module.extensions.compact
+    assert elf.File.read(module.object(.None))?.is_compact()
+}
+
+test "problems keep the line of the source" {
+    for (source, message) in [
+        ("\n\nadd x1,x2", "line 3: add expects 3 operands, got 2"),
+        ("a: b: ecall\n\nb: ebreak", "line 3: duplicate label 'b', first defined on line 1"),
+        ("nop\n.bss\n.word 1", "line 3: .bss holds only zeros"),
+        ("nop\n.pushsection .data", "line 2: missing .popsection"),
+        ("nop\nj 9f", "line 2: missing later numeric label 9f"),
+    ] { assert kit.complaint(source) == message }
+}
+
+test "data takes addends, alignment and little-endian values" {
+    let bytes = kit.assemble("j target+4\n.word target - 1\n.byte -1, 0x80\n.half 0xabcd\n.balign 16,85\ntarget: nop\nret")?
+    assert kit.word(bytes, 0) == encode("j 20")? && kit.word(bytes, 4) == 15
+    assert kit.word(bytes, 8) == 0xabcd80ff && kit.word(bytes, 12) == 0x55555555
+    let words = kit.assemble(".word 1<<31\n.zero 2*2\n.balign 1<<4\n.half 0x20 | (1 << 8)")?
+    assert words.len() == 18 && kit.word(words, 0) == 0x80000000 && kit.half(words, 16) == 0x120
+}
+
+test "code is aligned with nops and data with zeros" {
+    let bytes = kit.assemble("ret\n.p2align 4\n.zero 4")?
+    assert kit.word(bytes, 4) == 19 && kit.word(bytes, 12) == 19 && kit.word(bytes, 16) == 0
+    let mixed = kit.assemble(".option rvc\n.half 0x4509\n.p2align 3\nebreak")?
+    assert kit.half(mixed, 2) == 1 && kit.word(mixed, 4) == 19
+    assert kit.half(kit.assemble("c.li a0,1\n.balign 4,85")?, 2) == 0x5555
+    assert kit.half(kit.assemble("c.li a0,1\n.data\n.half 5\n.balign 4")?, 6) == 0
+}
+
+test "org and fill advance with little-endian patterns" {
+    let bytes = kit.assemble(".equ N,4\n.fill N,3,0x123456\n.org N*4,85\n.fill 257,2,-2\n.fill 0")?
+    assert bytes.len() == 530 && bytes[0] == 0x56 && bytes[11] == 0x12 && bytes[15] == 85
+    assert kit.half(bytes, 16) == 0xfffe && kit.half(bytes, 528) == 0xfffe
+}
+
+test "bad data is refused before memory grows" {
+    for source in [
+        ".byte 256", ".half -32769", ".align 40", ".balign 12", ".zero 4294967295", ".byte 0\nret", ".byte 0\n.org 0", ".org 0xffffffff"
+        ".fill 4294967295,4", ".fill 2,1,-129", ".fill 4,0", ".bss\n.org 4,255", ".data\nret", ".section bad", ".ascii \"abc", ".bogus 1",
+    ] { assert kit.complaint(source).starts_with("line") }
+}
+
+test "mutable constants affect only later expressions" {
+    let source = ".equ SCALE,1<<2\n.set N,3\n.word N*SCALE\n.set N,N+1\n.word N*SCALE\n.ascii \"N\"\n.balign 4\nNtail: .word Ntail+SCALE"
+    let bytes = kit.assemble_at(source, 0x1000)?
+    assert kit.word(bytes, 0) == 12 && kit.word(bytes, 4) == 16 && bytes[8] == 'N' && kit.word(bytes, 12) == 0x1010
+    let signed = kit.assemble_at(".equ N,4\nbase: .word 11%N,base-N+2", 0x1000)?
+    assert kit.word(signed, 0) == 3 && kit.word(signed, 4) == 0xffe
+}
+
+test "constants need their own name and an earlier definition" {
+    for source in [".equ a0,2", ".equ A,2\n.set A,1", ".set A,1\nA: nop", "A: nop\n.equ A,2", ".word A\n.set A,1", ".set A,B\n.set B,2"] {
+        assert kit.complaint(source).starts_with("line")
+    }
+}
+
+test "relocation modifiers fold absolute values and keep symbolic ones" {
+    let source = ".equ BASE,0x10000800\nlui a0,%hi(BASE)\naddi a0,a0,%lo(BASE)\nlw a1,%lo(BASE+(2<<2))(a0)"
+    let module = assemble(source)?
+    let bytes = module.sections[0].data
+    assert module.sections[0].fixups.is_empty() && kit.word(bytes, 0) == encode("lui a0,0x10001")?
+    assert kit.word(bytes, 4) == encode("addi a0,a0,-2048")? && kit.word(bytes, 8) == encode("lw a1,-2040(a0)")?
+    let fixups = assemble("lui a0,%hi(ptr+(2<<5))\nsw a1,%lo(ptr+(2<<5))(a0)")?.sections[0].fixups
+    assert fixups[0].addend == 64 && fixups[0].kind == .High && fixups[1].addend == 64 && fixups[1].kind == .LowStore
+}
+
+test "modifiers that do not fit are refused" {
+    for source in [
+        "lui a0,%hi()", "lui a0,%hi((4)", "auipc a0,%pcrel_hi(1)", "lw a0,%lo(4)+8(a1)", "sw a0,%lo(4)junk(a1)", "lui a0,%lo(sym)"
+        "add t0,t0,%lo(sym)", "sw x0,%hi(a)(sp)", "lw a0,%pcrel_lo(a+4)(t0)", "addi a0,a1,%lo(sym)1",
+    ] { assert kit.complaint(source).starts_with("line 1") }
+}
+
+test "numeric labels bind to the nearest one in each direction" {
+    let bytes = kit.assemble_at("1: c.nop\nc.j 1f\nc.j 1b\n1: c.j 1b\n.word 1b,0b101\n.ascii \"1b 1f\"", 0x1000)?
+    assert kit.half(bytes, 2) == encode("c.j 4")? && kit.half(bytes, 4) == encode("c.j -4")? && kit.half(bytes, 6) == encode("c.j 0")?
+    assert kit.word(bytes, 8) == 0x1006 && kit.word(bytes, 12) == 5 && bytes.len() == 21
+    for source in ["j 4b", ".word 3f", "la a0,1f", ".Lk_num_1_1: ret"] { assert kit.complaint(source).starts_with("line 1") }
+}
+
+test "label distances fold once the section is complete" {
+    let source = ".rodata\n.word end-start,start-end+1\nbase: .half .-base,.-base\n.byte tail-.\ntail: .byte 0\n.text\nstart: c.nop\nnop\nend: c.ebreak"
+    let data = assemble(source)?.sections[1].data
+    assert kit.word(data, 0) == 6 && kit.word(data, 4) == 0xfffffffb && kit.half(data, 8) == 0 && kit.half(data, 10) == 2 && data[12] == 1
+    for source in ["a: .word b-a", "a: .byte b-a\n.zero 255\nb: nop", "a: .word b-a\n.data\nb: .byte 0"] {
+        assert kit.complaint(source).starts_with("line 1")
+    }
+}
+
+test "sections nest and remember the previous one" {
+    let source = ".data\n.byte 2\n.text\n.pushsection .rodata.msg,\"a\"\n.byte 1\n.pushsection .bss.temp,\"aw\",@nobits\n.zero 4\n.popsection\n.byte 3\n.popsection\nnop\n.previous\n.byte 4\n.previous\nret"
+    let bytes = kit.assemble(source)?
+    assert kit.word(bytes, 4) == encode("ret")? && bytes.view_of()[8..12] == b"\x01\x03\x02\x04"
+    for source in [".previous", ".popsection", ".pushsection .bss\n.zero 4"] { assert kit.complaint(source).starts_with("line 1") }
+}
+
+test "section flags and types follow the family of the name" {
+    for source in [".section .text.foo,\"aw\"", ".section .bss.temp,\"aw\",@progbits", ".section .data.tmp\nnop", ".section .bss.t\n.byte 2"] {
+        assert kit.complaint(source).starts_with("line")
+    }
+}
+
+test "the architecture follows the instructions and not the data" {
+    assert assemble("ret\n.word 0x02000033\n.data\n.word 0x100f")?.extensions.architecture() == "rv32i2p1"
+    assert assemble("mulhsu x1,x2,x3\nfence.i")?.extensions.architecture() == "rv32i2p1_m2p0_zifencei2p0_zmmul1p0"
+    assert assemble("csrr t1,mcycle")?.extensions.architecture() == "rv32i2p1_zicsr2p0"
+    assert assemble("amomax.h a1,a1,(a0)")?.extensions.architecture().contains("_zabha1p0")
+}

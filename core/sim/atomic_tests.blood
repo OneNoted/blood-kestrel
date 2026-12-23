@@ -1,0 +1,79 @@
+namespace sim
+
+test "atomic operations wrap and compare with and without sign" {
+    for (op, stored) in [
+        ("amoadd", 2u32), ("amoswap", 3), ("amoxor", 0xfffffffc), ("amoor", 0xffffffff), ("amoand", 3)
+        ("amomin", 0xffffffff), ("amomax", 3), ("amominu", 3), ("amomaxu", 0xffffffff),
+    ] {
+        let m = kit.boot("la t0,item\nli t1,3\n$op.w.aqrl t1,t1,(t0)\nebreak\n.data\nitem: .word -1")?
+        assert m.run(10) is .Breakpoint && m.hart.registers[6] == 0xffffffff && kit.memory_word(m, m.hart.registers[5])? == stored
+    }
+}
+
+test "atomics write once, even to x0 and over their own address" {
+    let m = kit.boot("la t0,item\nmv s0,t0\namoswap.w t0,t0,(t0)\namoadd.w zero,t0,(s0)\nebreak\n.data\nitem: .word 7")?
+    assert m.run(10) is .Breakpoint && m.hart.registers[5] == 7 && m.hart.registers[0] == 0
+    assert kit.memory_word(m, m.hart.registers[8])? == m.hart.registers[8] + 7
+}
+
+test "atomics refuse devices, code and misaligned addresses before they change anything" {
+    let file = kit.firmware("amoswap.w a0,a1,(a2)\nebreak")?
+    for (address, cause) in [(0x80000000u32, 7u32), (0x80000002, 6), (0x10010000, 7), (0x10000000, 7)] {
+        let m = Machine.boot(file)?
+        m.hart.registers[10] = 12
+        m.hart.registers[12] = address
+        let stop = m.run(1)
+        assert kit.fault_number(stop) == cause && stop is .Fault(f) && f.value == address
+        assert m.hart.retired == 0 && m.hart.registers[10] == 12 && m.bus.uart.sent.is_empty()
+    }
+}
+
+priv fn reserve(middle: str) -> Machine fails { script.Error, link.Error, elf.Error } {
+    let m = kit.boot("la a0,item\nlr.w.aq a1,(a0)\nli a2,8\n$middle\nsc.w.rl t0,a2,(a0)\nsc.w t1,a1,(a0)\nebreak\n.data\nitem: .word 7,9")?
+    let stop = m.run(32)
+    assert stop is .Breakpoint && m.hart.registers[11] == 7 && m.hart.registers[6] == 1
+    m
+}
+
+test "every store-conditional uses up the reservation" {
+    let m = reserve("addi t2,a0,4\nsc.w t3,zero,(t2)")?
+    assert m.hart.registers[5] == 1 && m.hart.registers[28] == 1
+    assert kit.memory_word(m, m.hart.registers[10])? == 7 && kit.memory_word(m, m.hart.registers[10] + 4)? == 9
+    let ok = reserve("sw zero,4(a0)")?
+    assert ok.hart.registers[5] == 0 && kit.memory_word(ok, ok.hart.registers[10])? == 8
+    for store in ["sb zero,3(a0)", "sh zero,2(a0)", "sw a1,0(a0)", "amoadd.w zero,zero,(a0)"] {
+        assert reserve(store)?.hart.registers[5] == 1
+    }
+}
+
+test "a trap drops the reservation" {
+    let m = kit.boot("la a0,item\nlr.w a1,(a0)\nsc.w t0,zero,(a0)\nebreak\n.data\nitem: .word 7")?
+    let _ = m.run(3)
+    assert m.hart.reservation == .Some(m.hart.registers[10])
+    m.hart.trap(0, .ExternalInterrupt, 0)
+    m.hart.pc = m.hart.leave_trap()
+    let _ = m.tick()?
+    assert m.hart.registers[5] == 1 && kit.memory_word(m, m.hart.registers[10])? == 7
+}
+
+test "reservations check alignment and permission" {
+    for (source, misaligned, denied) in [("lr.w a0,(a1)", 4u32, 5u32), ("sc.w a0,a2,(a1)", 6, 7), ("amoxor.h zero,a2,(a1)", 6, 7)] {
+        let m = kit.boot(source)?
+        m.hart.registers[11] = 3
+        assert kit.fault_number(m.run(1)) == misaligned
+        m.hart.registers[11] = 0x10000000
+        assert kit.fault_number(m.run(1)) == denied && m.hart.retired == 0
+    }
+}
+
+test "a doubleword exchange that crosses a segment changes no register" {
+    let m = kit.boot("la a4,item\nli a0,7\nli a1,8\namocas.d a0,a2,(a4)\nebreak\n.data\n.balign 8\nitem: .word 7")?
+    assert kit.fault_number(m.run(10)) == 7 && m.hart.registers[10] == 7 && m.hart.registers[11] == 8
+    assert kit.memory_word(m, m.hart.registers[14])? == 7
+}
+
+test "a zero register pair is zero and never x1" {
+    let m = kit.boot("la a4,item\nli ra,99\nli a2,1\nli a3,2\namocas.d zero,a2,(a4)\namocas.d a2,zero,(a4)\nebreak\n.data\n.balign 8\nitem: .word 0,0")?
+    assert m.run(20) is .Breakpoint && m.hart.registers[12] == 1 && m.hart.registers[13] == 2 && m.hart.registers[1] == 99
+    assert m.bus.memory.read(m.hart.registers[14], .Double)? == 0
+}

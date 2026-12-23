@@ -1,0 +1,59 @@
+namespace bench
+
+priv fn play(source: str, plan: str) -> Summary fails { script.Error, link.Error, elf.Error } {
+    let m = kit.boot(source)?
+    Plan.parse(plan)?.run(mut m, { _, _ => () }, { _, _ => () })?
+}
+
+priv fn trace(source: str, plan: str) -> str fails { script.Error, link.Error, elf.Error } {
+    let m = kit.boot(source)?
+    let p = Plan.parse(plan)?
+    let wave = Wave.new(p.period)
+    let summary = p.run(mut m, { m, tick => wave.sample(m, tick)? }, { _, _ => () })?
+    wave.finish(summary.ticks)
+}
+
+test "input arrives before the instruction of its tick" {
+    let s = play("li a0,0x10000000\nlbu a1,0(a0)\nsb a1,0(a0)\nebreak", "limit 8\nstop ebreak\nsend 1,\"#\"\nuart \"#\"")?
+    assert s.ticks == 3 && s.retired == 3
+}
+
+test "events of one tick keep their order, also during sleep" {
+    let s = play("wfi\nebreak", "limit 40\nstop limit\ndrive 16,0xff,0x40\ncheck 16,64,64\ndrive 16,64,0\ncheck 40,0xff,0")?
+    assert s.ticks == 40 && s.retired == 1 && s.events == 4
+}
+
+test "plans that cannot hold are refused with their line" {
+    for (lines, line) in [
+        ("drive 2,1,1\ncheck 1,1,1", 4u64), ("drive 1,1,2", 3), ("check 0,1,1", 3), ("check 3,1,0", 3), ("check 6,1,0", 3), ("limit 9", 3),
+    ] {
+        let message = try { play("nop\nebreak", "limit 5\nstop ebreak\n$lines")?; "" } catch {
+            script.Error { trail, .. } => "$trail",
+            _ => "other",
+        }
+        assert message.contains("$line")
+    }
+    for plan in ["limit 5", "stop limit", "limit 0\nstop limit", "limit 1000001\nstop limit", "period 0\nlimit 1\nstop limit"] {
+        assert (try Plan.parse(plan)).is_err()
+    }
+}
+
+test "transcripts are compared at their tick and at the end" {
+    let source = "li a0,0x10000000\nli a1,65\nsb a1,0(a0)\nsb a1,0(a0)\nebreak"
+    assert play(source, "limit 8\nstop ebreak\nseen 2,\"\"\nseen 3,\"A\"\nseen 4,\"AA\"")?.events == 3
+    let early: Option<Summary> = try play(source, "limit 1\nstop ebreak\nseen 0,\"A\"")
+    let wrong: Option<Summary> = try play(source, "limit 8\nstop ebreak\nuart \"AB\"")
+    assert early is .None && wrong is .None
+}
+
+test "waveforms start with every signal and then write only changes" {
+    let text = trace("wfi\nebreak", "period 25\nlimit 12\nstop limit\ndrive 3,1,1\ndrive 7,1,0")?
+    assert text.contains("$$var wire 32 A pins $$end") && text.contains("#0\n$$dumpvars") && text.contains("#25\n1G")
+    assert text.contains("#75\nb00000000000000000000000000000001 A") && !text.contains("#100\n")
+    assert text.contains("#175\nb00000000000000000000000000000000 A") && text.ends_with("#300\n")
+}
+
+test "repeated bytes on the UART show in the count" {
+    let text = trace("li a0,0x10000000\nli a1,65\nsb a1,0(a0)\nsb a1,0(a0)\nebreak", "limit 6\nstop ebreak")?
+    assert text.contains("b01000001 I") && text.contains("b00000000000000000000000000000010 J")
+}
