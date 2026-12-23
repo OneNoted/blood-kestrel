@@ -9,6 +9,9 @@ Kestrel now builds with Blood itself.
 - Sixteen commands with options and `--help` replace 33 with fixed positions. `obj` is now `asm`, `asm` is `link --flat`, `map`, `link-map`, `link-trace` and `flash-map` are `link --map`, `flash` is `link --board`, `reset`, `run-image` and `cluster` are `run` with options, `debug-reset` is `debug --board`, `bench-reset`, `cover` and `cover-reset` are `bench` with options, `image-map` is `image`, `ar-list` and `ar-get` are `ar list` and `ar extract`.
 - The debugger reads from the terminal when there is no script, and `help` lists its commands.
 - Link problems in assembly name the source line.
+- `dis` lists the code of ELF files with their labels.
+- A dot as the target of a jump is the address of the jump, so `j .` waits forever.
+- Results can be written through links and to devices such as `/dev/stdout`.
 - A WebAssembly library with `assemble`, `advance` and `peek`.
 - The guides are sorted by topic. The Python proof scripts are gone except the comparison with LLVM, LLD and objcopy.
 
