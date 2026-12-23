@@ -15,7 +15,7 @@ pub fn simulate(
 }
 
 priv fn send(serial: [u8], report: str) needs { std.sys.Stdio } fails { Failure } {
-    std.sys.Stdio.write_out(serial) catch { e => fail refused("$e") }
+    say(serial)?
     let is_open = !serial.is_empty() && serial[serial.len() - 1] != '\n'
     std.sys.Stdio.eprintln(if is_open { "\n$report" } else { report })
 }
@@ -90,13 +90,13 @@ pub fn bench(
             { m, tick => if vcd is .Some(_) { wave.sample(m, tick)? } },
             { pc, tick => if lcov is .Some(_) { profile.count(pc, tick) } },
         ) catch { e => fail about(name, "$e") }
-        if vcd is .Some(output) { write(output, std.bytes.of_str(wave.finish(summary.ticks)))? }
+        if vcd is .Some(output) { write(output, wave.finish(summary.ticks))? }
         send(machine.bus.uart.sent, "$name: $summary")?
     }
     let .Some(output) = lcov else { return }
     let .Executable(file) = program else { fail refused("coverage needs an ELF file, for its source lines") }
     let lines = debug.source_map(file, initial.bus.memory) catch { e => fail about(path, "$e") }
     let report = coverage.measure(initial.bus.memory, lines, profile) catch { e => fail about(path, "$e") }
-    write(output, std.bytes.of_str(report.lcov()))?
+    write(output, report.lcov())?
     say(report.describe(misses))?
 }

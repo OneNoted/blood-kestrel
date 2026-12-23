@@ -48,7 +48,7 @@ pub fn archive(command: ArCommand) needs { std.sys.Fs, std.sys.Stdio } fails { F
             let bytes = read(archive)?
             let members = ar.members(bytes) catch { e => fail about(archive, "$e") }
             let index = ar.find(members, member) catch { e => fail about(archive, "$e") }
-            write(output, members[index].contents(bytes).to_vec())?
+            write(output, members[index].contents(bytes))?
         },
     }
 }

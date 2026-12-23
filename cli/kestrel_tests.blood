@@ -88,3 +88,41 @@ test "bench plans write waves and coverage only when they pass" {
         assert ask("bench hello.s ok.bench bad.bench --lcov c.info")?.starts_with("2|") && std.sys.Fs.read_text("c.info")? == "old"
     }
 }
+
+test "results are ordinary files, and links and devices are written through" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("kestrel")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let (plain, made, link) = (dir.join("plain")?, dir.join("made")?, dir.join("link")?)
+        std.sys.Fs.close(std.sys.Fs.open(plain, .Truncate)?)?
+        write(made, b"one")?
+        assert std.sys.Fs.stat(made)?.mode == std.sys.Fs.stat(plain)?.mode
+        std.sys.Fs.symlink(made, link)?
+        write(link, b"two")?
+        write("/dev/null", b"three")?
+        assert std.sys.Fs.lstat(link)?.kind == .Symlink && std.sys.Fs.read_text(made)? == "two"
+    }
+}
+
+test "the examples still do what the guides show" {
+    provide { std.sys.SystemFs, std.sys.Stdio.Capture } {
+        for (line, answer) in [
+            ("run examples/banner.s", "0|BOOT 123...42\n|breakpoint pc=0x800000f8 retired=68 a0=0x00000000\n"),
+            ("run examples/checksum.s", "0||breakpoint pc=0x8000001c retired=111 a0=0xedebea4a\n"),
+            ("run examples/dispatch.s", "0|OK!\n|breakpoint pc=0x8000005c retired=44 a0=0x00000000\n"),
+            ("run examples/prune.s", "0|active\n|breakpoint pc=0x80000030 retired=41 a0=0x00000000\n"),
+            (
+                "run examples/pulse/main.s --ticks 800 --serial examples/pulse/message.bin",
+                "0|tick:....\n|breakpoint pc=0x80000064 retired=84 a0=0x00000000\n",
+            ),
+            (
+                "bench examples/beacon/beacon.s examples/beacon/button.bench",
+                "0|?+!-.\n|examples/beacon/button.bench: limit ticks=280 retired=76 events=11 pins=0x00000100\n",
+            ),
+            (
+                "bench examples/hover/hover.s examples/hover/dive.bench",
+                "0|hovering\ndiving\nhovering\n|examples/hover/dive.bench: limit ticks=30000 retired=8916 events=3 pins=0x00020180\n",
+            ),
+        ] { assert ask(line)? == answer }
+    }
+}

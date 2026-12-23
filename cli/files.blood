@@ -11,10 +11,10 @@ pub fn refused(move message: str) -> Failure { Failure { message } }
 
 pub fn about(path: str, message: str) -> Failure { Failure { message: "$path: $message" } }
 
-priv fn unreadable(error: std.sys.IoError) -> Failure { Failure { message: "$error", status: 1 } }
+priv fn io_failure(error: std.sys.IoError) -> Failure { Failure { message: "$error", status: 1 } }
 
 pub fn read(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
-    std.sys.Fs.read(path) catch { e => fail unreadable(e) }
+    std.sys.Fs.read(path) catch { e => fail io_failure(e) }
 }
 
 priv fn read_filled(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Failure } {
@@ -27,12 +27,25 @@ pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { Failure } {
     std.text.from_utf8(read(path)?) ?? fail about(path, "expected UTF-8 text")
 }
 
-pub fn write(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Failure } {
-    std.sys.Fs.write(path, bytes) catch { e => fail unreadable(e) }
+pub fn write(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Failure } {
+    try {
+        if is_replaceable(path) { std.sys.Fs.write_atomic(path, bytes)? } else { write_through(path, bytes)? }
+    } catch { e => fail io_failure(e) }
 }
 
-pub fn say(text: str) needs { std.sys.Stdio } fails { Failure } {
-    std.sys.Stdio.write_out(text) catch { e => fail unreadable(e) }
+priv fn is_replaceable(path: str) -> bool needs { std.sys.Fs } {
+    let found = std.sys.Fs.lstat(path) ?? return true
+    found.kind == .File
+}
+
+priv fn write_through(path: str, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Truncate)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, bytes) catch { std.sys.IoError { kind, .. } => fail std.sys.IoError { kind, path: path.clone() } }
+}
+
+pub fn say(text: [u8]) needs { std.sys.Stdio } fails { Failure } {
+    std.sys.Stdio.write_out(text) catch { e => fail io_failure(e) }
 }
 
 pub fn read_elf(path: str) -> elf.File needs { std.sys.Fs } fails { Failure } {
