@@ -37,7 +37,7 @@ Staged and active periods start at one. Other registers start at zero. Enabling 
 
 ## Bench files
 
-Run `bench INPUT.elf PLAN [OUTPUT.vcd]` or `bench-reset BOARD INPUT.elf PLAN [OUTPUT.vcd]`. A plan uses comma-separated arguments, one operation per line. A hash starts a comment outside a quoted string.
+Run `kestrel bench INPUT PLAN --vcd OUTPUT.vcd`, with `--board FILE` for a cold start. A plan uses comma-separated arguments, one operation per line. A hash starts a comment outside a quoted string.
 
 | Operation | Meaning |
 | --- | --- |

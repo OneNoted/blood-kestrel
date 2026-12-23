@@ -1,6 +1,6 @@
 # Debug script reference
 
-Use `mise run run -- debug firmware.elf session.dbg [optional-input.bin]`. Commands execute from the ELF entry in source order. Write one command per line with comma-separated arguments. A hash starts a comment outside a quoted string. Script errors print the failing line number and exit with status 2. A firmware stop leaves the machine available for the next command. Use an explicit expectation to fail the script on an unexpected stop.
+Use `kestrel debug firmware.elf session.dbg`, with `--serial FILE` for UART input and `--board FILE` for a cold start. Without a script the debugger reads commands from the terminal, and `help` lists them. Commands execute from the ELF entry in source order. Write one command per line with comma-separated arguments. A hash starts a comment outside a quoted string. Script errors print the failing line number and exit with status 2. A firmware stop leaves the machine available for the next command. Use an explicit expectation to fail the script on an unexpected stop.
 
 An address can be decimal, hex, binary, an ELF symbol, `.` for the current PC or a register preceded by a percent sign. Add or subtract one unsigned byte offset, as in `buffer+12`, `%sp-16` or `.+4`. Exported symbols take precedence over locals. Repeated local names require numeric addresses. Breakpoints and watches evaluate the expression once, when installed.
 

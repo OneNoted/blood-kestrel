@@ -61,6 +61,7 @@ depends = ["build"]
 run = [
   "{{vars.clang}} -march=rv32imc_zicsr -ffunction-sections -c examples/gallery/panel.c -o build/panel.o",
   "build/kestrel link -g --gc-sections -b examples/board/sparrow.board -o build/gallery.elf examples/board/boot.s examples/gallery/listen.s build/panel.o",
+  "build/kestrel convert -f ihex build/gallery.elf -o build/gallery.hex",
   "build/kestrel debug -b examples/board/sparrow.board build/gallery.elf examples/gallery/demo.dbg",
   "build/kestrel bench -b examples/board/sparrow.board build/gallery.elf examples/gallery/spin.bench --vcd build/spin.vcd",
   "build/kestrel bench -b examples/board/sparrow.board build/gallery.elf examples/gallery/spin.bench examples/gallery/lock.bench --lcov build/gallery.info --misses",
