@@ -1,0 +1,25 @@
+namespace script
+
+pub struct Error {
+    pub trail: Vec<u64> = []
+    pub message: str
+}
+
+impl std.Show for Error {
+    fn show(e: Error, mut out: str) {
+        for line in e.trail { out.push("line $line: ") }
+        out.push(e.message)
+    }
+}
+
+pub fn bad(move message: str) -> Error { Error { message } }
+
+pub fn Error.on_line(e: Error, line: u64) -> Error {
+    let trail: Vec<u64> = [line]
+    trail.append_copy(e.trail)
+    Error { trail, message: e.message.clone() }
+}
+
+pub fn fit(range: rv.Range, value: i64) -> i64 fails { Error } {
+    range.fit(value) catch { e => fail bad("$e") }
+}

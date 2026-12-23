@@ -1,0 +1,116 @@
+namespace script
+
+pub struct Statement {
+    pub name: str
+    pub operands: Vec<str> = []
+}
+
+pub struct Line {
+    pub number: u64
+    pub statement: Statement
+}
+
+pub fn is_name_start(c: u8) -> bool { std.text.is_ascii_alpha(c) || c == '_' || c == '.' || c == '$' }
+
+pub fn is_name_byte(c: u8) -> bool { is_name_start(c) || std.text.is_ascii_digit(c) }
+
+pub fn is_blank(c: u8) -> bool { c == ' ' || c == '\t' }
+
+pub fn check_name(name: str) fails { Error } {
+    let valid = name != "" && name != "." && is_name_start(name.byte(0)) && name.skip_bytes(0, is_name_byte) == name.len()
+    if !valid { fail bad("invalid symbol '$name'") }
+}
+
+pub fn find_unquoted(text: str, wanted: u8) -> u64 {
+    let quoted = false
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '"' { quoted = !quoted }
+        else if c == '\\' && quoted { i += 1 }
+        else if c == wanted && !quoted { return i }
+        i += 1
+    }
+    text.len()
+}
+
+pub fn strip_comment(text: str) -> str { text[..find_unquoted(text, '#')].trim() }
+
+pub fn split_word(text: str) -> (str, str) {
+    let end = text.skip_bytes(0, { c => !is_blank(c) })
+    (text[..end].clone(), text[end..].trim())
+}
+
+pub fn Statement.parse(text: str) -> Statement fails { Error } {
+    let (name, rest) = split_word(text.trim())
+    if name == "" { fail bad("expected a statement") }
+    if rest == "" { return Statement { name } }
+    let operands: Vec<str> = []
+    let from: u64 = 0
+    while from <= rest.len() {
+        let size = find_unquoted(rest[from..].clone(), ',')
+        let operand = rest[from..from + size].trim()
+        if operand == "" { fail bad("empty operand") }
+        operands.push(operand)
+        from += size + 1
+    }
+    Statement { name, operands }
+}
+
+pub fn Statement.expect(s: Statement, count: u64) fails { Error } {
+    if s.operands.len() != count { fail bad("${s.name} expects $count operands, got ${s.operands.len()}") }
+}
+
+pub fn Statement.expect_between(s: Statement, low: u64, high: u64) fails { Error } {
+    let count = s.operands.len()
+    if count < low || count > high { fail bad("${s.name} expects $low to $high operands, got $count") }
+}
+
+pub fn Statement.last(s: Statement) -> str { s.operands[s.operands.len() - 1].clone() }
+
+pub fn parse_lines(source: str) -> Vec<Line> fails { Error } {
+    let lines: Vec<Line> = []
+    let number: u64 = 0
+    for raw in source.split("\n") {
+        number += 1
+        let text = strip_comment(raw)
+        if text == "" { continue }
+        let statement = Statement.parse(text) catch { e => fail e.on_line(number) }
+        lines.push(Line { number, statement })
+    }
+    lines
+}
+
+pub fn unquote(text: str) -> Vec<u8> fails { Error } {
+    if text.len() < 2 || !text.starts_with("\"") || !text.ends_with("\"") { fail bad("expected a double-quoted string") }
+    let bytes: Vec<u8> = []
+    let i: u64 = 1
+    let end = text.len() - 1
+    while i < end {
+        let c = text.byte(i)
+        i += 1
+        if c == '"' { fail bad("unexpected quote inside a string") }
+        if c != '\\' {
+            bytes.push(c)
+            continue
+        }
+        if i == end { fail bad("truncated string escape") }
+        let escape = text.byte(i)
+        i += 1
+        match escape {
+            'n' => bytes.push('\n'),
+            'r' => bytes.push('\r'),
+            't' => bytes.push('\t'),
+            '0' => bytes.push(0),
+            '"' | '\\' => bytes.push(escape),
+            'x' if i + 2 <= end => {
+                let .Some(high) = std.enc.hex_nibble(text.byte(i)) else { fail bad("expected two hexadecimal digits") }
+                let .Some(low) = std.enc.hex_nibble(text.byte(i + 1)) else { fail bad("expected two hexadecimal digits") }
+                bytes.push((high << 4) | low)
+                i += 2
+            },
+            _ => fail bad("unknown string escape"),
+        }
+    }
+    bytes
+}

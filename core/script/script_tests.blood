@@ -1,0 +1,52 @@
+namespace script
+
+priv fn refuses(expression: str) -> bool {
+    let _ = evaluate(expression) catch { _ => return true }
+    false
+}
+
+test "expression precedence agrees with the LLVM assembler" {
+    for (text, value) in [
+        ("1 + 2 << 3", 17i64), ("1 | 2 & 4", 0), ("1 + 2 & 2", 3), ("2 << 1 * 3", 12), ("(2+7)*3 / 2 % 5", 3), ("~0", -1),
+        ("(0xffff0000 >> 16) ^ 0x55", 0xffaa), ("-(1<<5)", -32), ("0b1101", 13), ("1 - 2 - 3", -4),
+    ] { assert evaluate(text)? == value }
+}
+
+test "malformed expressions are refused" {
+    for text in [
+        "1/0", "1%0", "1<<32", "1 >> -1", "0xffffffff * 0xffffffff", "8*(5+", "(4+3", "1 2", "7+q", "0xffffffff+1", "", "-", "1 < 2"
+        "----------------------------------1", "((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))",
+    ] { assert refuses(text) }
+}
+
+test "numbers are bounded to 32 bits in three bases" {
+    assert number("0b1101")? == 13 && number("0xFfFFffFf")? == 0xffff_ffff && number("4294967295")? == 0xffff_ffff
+    let message = number("4294967296") catch { e => return assert e.message == "number exceeds 32 bits: 4294967296" }
+    assert message == 0
+}
+
+test "strings keep separators, UTF-8 and escapes" {
+    let s = Statement.parse(".asciz \"A,#:\", \"Å\\n\"")?
+    assert s.operands.len() == 2 && unquote(s.operands[0])? == b"A,#:" && unquote(s.operands[1])? == b"\xc3\x85\n"
+    assert unquote("\"\\x21\\0\\\"\\xff\"")? == b"!\x00\"\xff"
+    for text in ["\"abc", "\"a\"b\"", "\"\\x0\"", "\"\\q\"", "\"\\\"", "abc", "\""] {
+        assert (try unquote(text)).is_err()
+    }
+}
+
+test "lines keep their numbers and drop comments" {
+    let lines = parse_lines("# title\nflash 0, 4K # boot\n\nname \"#\"")?
+    assert lines.len() == 2 && lines[0].number == 2 && lines[1].number == 4
+    assert lines[0].statement.operands == ["0", "4K"] && lines[1].statement.operands == ["\"#\""]
+    let message = try { parse_lines("a\nb ,c")?; "" } catch { e => "$e" }
+    assert message == "line 2: empty operand"
+}
+
+test "evaluation never traps on arbitrary text" {
+    verify.property(seed: 7, trials: 3000) { mut t =>
+        let text = ""
+        for _ in 0..t.pick(24) { text.push_byte("0123456789abcxX()+-*/%<>&|^~ .".byte(t.pick(30))) }
+        let _ = try evaluate(text)
+        true
+    }
+}

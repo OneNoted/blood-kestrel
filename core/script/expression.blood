@@ -1,0 +1,104 @@
+namespace script
+
+priv const MAX_DEPTH: u64 = 32
+
+pub fn number(text: str) -> u32 fails { Error } {
+    let (digits, radix): (str, u8) = if text.starts_with("0x") || text.starts_with("0X") { (text[2..].clone(), 16) }
+                                     else if text.starts_with("0b") || text.starts_with("0B") { (text[2..].clone(), 2) }
+                                     else { (text.clone(), 10) }
+    if digits == "" || !std.text.is_ascii_hexdigit(digits.byte(0)) { fail bad("expected a number, got '$text'") }
+    let value = std.num.parse_u64_radix(digits, radix) catch {
+        std.Malformed { .. } => fail bad("invalid number: $text"),
+        std.Overflow { .. } => fail bad("number exceeds 32 bits: $text"),
+    }
+    if value > std.u32.MAX_U64 { fail bad("number exceeds 32 bits: $text") }
+    value.to_u32()
+}
+
+pub fn evaluate(text: str) -> i64 fails { Error } {
+    let at: u64 = 0
+    let value = sum(text, mut at, 1, 0)?
+    if at != text.len() { fail bad("unexpected text at byte $at of '$text'") }
+    value
+}
+
+priv fn skip_blanks(text: str, mut at: u64) { at = text.skip_bytes(at, is_blank) }
+
+priv fn precedence(op: str) -> u64 {
+    match op {
+        "*" | "/" | "%" | "<<" | ">>" => 3,
+        "&" | "|" | "^" => 2,
+        "+" | "-" => 1,
+        _ => 0,
+    }
+}
+
+priv fn operator_at(text: str, at: u64) -> str {
+    if at >= text.len() || text.byte(at) > 127 { return "" }
+    let c = text.byte(at)
+    let size: u64 = if (c == '<' || c == '>') && at + 1 < text.len() && text.byte(at + 1) == c { 2 } else { 1 }
+    text[at..at + size].clone()
+}
+
+priv fn sum(text: str, mut at: u64, lowest: u64, depth: u64) -> i64 fails { Error } {
+    let value = operand(text, mut at, depth)?
+    loop {
+        skip_blanks(text, mut at)
+        let op = operator_at(text, at)
+        let level = precedence(op)
+        if level < lowest { return value }
+        at += op.len()
+        let right = sum(text, mut at, level + 1, depth + 1)?
+        value = fit(rv.WORD_RANGE, combine(value, op, right)?)?
+    }
+}
+
+priv fn operand(text: str, mut at: u64, depth: u64) -> i64 fails { Error } {
+    if depth > MAX_DEPTH { fail bad("expression nesting exceeds $MAX_DEPTH") }
+    skip_blanks(text, mut at)
+    if at == text.len() { fail bad("expected a number at the end of '$text'") }
+    match text.byte(at) {
+        '(' => {
+            at += 1
+            let value = sum(text, mut at, 1, depth + 1)?
+            if operator_at(text, at) != ")" { fail bad("missing ')' in '$text'") }
+            at += 1
+            value
+        },
+        '+' => {
+            at += 1
+            operand(text, mut at, depth + 1)?
+        },
+        '-' => {
+            at += 1
+            fit(rv.WORD_RANGE, 0 - operand(text, mut at, depth + 1)?)?
+        },
+        '~' => {
+            at += 1
+            (~operand(text, mut at, depth + 1)?).to_i32().to_i64()
+        },
+        _ => {
+            let start = at
+            at = text.skip_bytes(at, std.text.is_ascii_alnum)
+            if at == start { fail bad("expected a number at byte $start of '$text'") }
+            number(text[start..at].clone())?.to_i64()
+        },
+    }
+}
+
+priv fn combine(a: i64, op: str, b: i64) -> i64 fails { Error } {
+    match op {
+        "+" => a + b,
+        "-" => a - b,
+        "*" => std.i64.checked_mul(a, b) catch { _ => fail bad("product exceeds 32 bits") },
+        "/" | "%" if b == 0 => fail bad("division by zero"),
+        "/" => a / b,
+        "%" => a % b,
+        "<<" => a << fit(rv.SHIFT_RANGE, b)?,
+        ">>" => a.to_u32().to_i64() >> fit(rv.SHIFT_RANGE, b)?,
+        "&" => (a.to_u32() & b.to_u32()).to_i64(),
+        "|" => (a.to_u32() | b.to_u32()).to_i64(),
+        "^" => (a.to_u32() ^ b.to_u32()).to_i64(),
+        _ => fail bad("unknown operator '$op'"),
+    }
+}
