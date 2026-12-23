@@ -19,6 +19,9 @@ pub fn Unit.read(path: str, move bytes: Vec<u8>) -> Unit fails { elf.Error } {
     let file = elf.File.read(bytes)?
     if file.kind != .Object { fail .Unsupported { what: "file, expected a relocatable object" } }
     if file.flags > elf.COMPACT_CODE { fail .Unsupported { what: "object flags, expected soft-float ILP32" } }
+    for symbol in file.symbols {
+        if symbol.binding is .Other(_) { fail .Unsupported { what: "binding of symbol '${symbol.name}'" } }
+    }
     let groups = [classify(s)? for s in file.sections]
     Unit { path: path.clone(), starts: [0 for _ in groups], groups, file }
 }

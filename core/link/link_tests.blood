@@ -25,6 +25,15 @@ test "duplicates, overflow and undefined symbols are refused by name" {
     assert refusal([strong], kit.at(0x2000, "f"), Options {}) == "strong.o: .text+0: undefined symbol 'ext'"
 }
 
+test "symbols of an unknown binding are refused" {
+    let odd = kit.object("odd.o", ".globl f\nf: ret")?
+    let file = elf.File.read(odd.bytes.clone())?
+    let table = file.sections.find_index { s => s.kind == .Symtab }.get()?
+    let last = file.sections[table].offset + (file.symbols.len() - 1) * elf.SYMBOL_SIZE
+    odd.bytes[last + 12] = 0xa0
+    assert refusal([odd], kit.at(0, "f"), Options {}) == "odd.o: unsupported binding of symbol 'f'"
+}
+
 test "a problem in code with source lines names the line" {
     let o = kit.debug_object("main", ".globl f\nf: nop\n\nbeqz a0, far")?
     assert refusal([o], kit.at(0, "f"), Options {}) == "main.s:4: undefined symbol 'far'"
