@@ -1,0 +1,6 @@
+limit 30000
+stop limit
+drive 12000,0x01000000,0x01000000
+seen 12000,"hovering\n"
+drive 20000,0x01000000,0
+uart "hovering\ndiving\nhovering\n"
