@@ -1,0 +1,125 @@
+namespace elf
+
+pub struct NewSection {
+    pub name: str
+    pub kind: SectionKind = .Progbits
+    pub flags: u32 = 0
+    pub address: u32 = 0
+    pub load: Option<u32> = .None
+    pub align: u64 = 1
+    pub link: u64 = 0
+    pub info: u64 = 0
+    pub entry_size: u64 = 0
+    pub data: Vec<u8> = []
+    pub reserve: u64 = 0
+}
+
+pub struct Writer {
+    pub kind: Kind
+    pub entry: u32 = 0
+    pub compact: bool = false
+    pub sections: Vec<NewSection> = []
+}
+
+priv fn NewSection.is_segment(s: NewSection) -> bool { s.load is .Some(_) && s.size() > 0 }
+
+priv fn NewSection.size(s: NewSection) -> u64 { if s.kind == .Nobits { s.reserve } else { s.data.len() } }
+
+pub fn intern(mut table: Vec<u8>, name: str) -> u32 {
+    if name == "" { return 0 }
+    let at = table.len()
+    table.push_str(name)
+    table.push(0)
+    at.to_u32()
+}
+
+pub fn pad(mut bytes: Vec<u8>, align: u64) { bytes.resize_u8(align_up(bytes.len(), align), 0) }
+
+pub fn Writer.add_symbols(mut w: Writer, symbols: Vec<Symbol>) {
+    let names: Vec<u8> = [0]
+    let table = Vec.with_capacity_u8(symbols.len() * SYMBOL_SIZE)
+    let locals: u64 = 0
+    for s in symbols {
+        table.push_u32_le(intern(mut names, s.name))
+        table.push_u32_le(s.value)
+        table.push_u32_le(s.size)
+        table.push(((s.binding.number() << 4) | s.kind.number()).to_u8())
+        table.push(0)
+        table.push_u16_le(s.place.number().to_u16())
+        if s.binding == .Local { locals += 1 }
+    }
+    w.sections.push(NewSection {
+        name: ".symtab", kind: .Symtab, align: 4, entry_size: SYMBOL_SIZE
+        info: locals, link: w.sections.len() + 2, data: table
+    })
+    w.sections.push(NewSection { name: ".strtab", kind: .Strtab, data: names })
+}
+
+pub fn Writer.finish(move w: Writer) -> Vec<u8> {
+    let names: Vec<u8> = [0]
+    let name_offsets = [intern(mut names, s.name) for s in w.sections]
+    let names_offset = intern(mut names, ".shstrtab")
+    name_offsets.push(names_offset)
+    w.sections.push(NewSection { name: ".shstrtab", kind: .Strtab, data: names })
+    let segments: u64 = 0
+    for s in w.sections {
+        if s.is_segment() { segments += 1 }
+    }
+    let offsets: Vec<u64> = []
+    let end = HEADER_SIZE + segments * SEGMENT_SIZE
+    for s in w.sections {
+        end = align_up(end, s.align)
+        offsets.push(end)
+        end += s.data.len()
+    }
+    let bytes = Vec.with_capacity_u8(end + (w.sections.len() + 1) * SECTION_SIZE)
+    w.write_header(mut bytes, segments, align_up(end, 4))
+    for i in 0..offsets.len() {
+        if w.sections[i].is_segment() { write_segment(mut bytes, w.sections[i], offsets[i]) }
+    }
+    for s in w.sections {
+        pad(mut bytes, s.align)
+        bytes.push_bytes(s.data)
+    }
+    pad(mut bytes, 4)
+    bytes.resize_u8(bytes.len() + SECTION_SIZE, 0)
+    for i in 0..offsets.len() { write_section(mut bytes, w.sections[i], name_offsets[i], offsets[i]) }
+    bytes
+}
+
+priv fn Writer.write_header(w: Writer, mut bytes: Vec<u8>, segments: u64, table: u64) {
+    let has_segments = segments > 0
+    let kind: u16 = if w.kind == .Executable { 2 } else { 1 }
+    let sections = w.sections.len().to_u16()
+    bytes.push_bytes(MAGIC)
+    bytes.resize_u8(16, 0)
+    bytes.push_u16_le(kind)
+    bytes.push_u16_le(MACHINE.to_u16())
+    bytes.push_u32_le(1)
+    bytes.push_u32_le(w.entry)
+    bytes.push_u32_le(if has_segments { HEADER_SIZE.to_u32() } else { 0 })
+    bytes.push_u32_le(table.to_u32())
+    bytes.push_u32_le(if w.compact { COMPACT_CODE } else { 0 })
+    bytes.push_u16_le(HEADER_SIZE.to_u16())
+    bytes.push_u16_le(if has_segments { SEGMENT_SIZE.to_u16() } else { 0 })
+    bytes.push_u16_le(segments.to_u16())
+    bytes.push_u16_le(SECTION_SIZE.to_u16())
+    bytes.push_u16_le(sections + 1)
+    bytes.push_u16_le(sections)
+}
+
+priv fn write_segment(mut bytes: Vec<u8>, s: NewSection, offset: u64) {
+    let flags = SEGMENT_READ
+    if s.flags & WRITE != 0 { flags |= SEGMENT_WRITE }
+    if s.flags & EXECUTE != 0 { flags |= SEGMENT_EXECUTE }
+    for field in [
+        1u32, offset.to_u32(), s.address, s.load ?? s.address, s.data.len().to_u32(), s.size().to_u32(), flags, s.align.to_u32(),
+    ] { bytes.push_u32_le(field) }
+}
+
+priv fn write_section(mut bytes: Vec<u8>, s: NewSection, name: u32, offset: u64) {
+    for field in [
+        name, s.kind.number(), s.flags, s.address, offset.to_u32(), s.size().to_u32()
+        s.link.to_u32(), s.info.to_u32(), s.align.to_u32(), s.entry_size.to_u32()
+    ] { bytes.push_u32_le(field) }
+}

@@ -1,0 +1,81 @@
+namespace elf
+
+@derive(Copy)
+pub struct Cursor {
+    pub at: u64 = 0
+    pub end: u64
+}
+
+pub fn Cursor.is_done(c: Cursor) -> bool { c.at >= c.end }
+
+pub fn Cursor.take(mut c: Cursor, size: u64) -> u64 fails { Error } {
+    if c.at > c.end || size > c.end - c.at { fail .Truncated { what: "field", at: c.at } }
+    let at = c.at
+    c.at += size
+    at
+}
+
+pub fn Cursor.part(mut c: Cursor, size: u64) -> Cursor fails { Error } {
+    let at = c.take(size)?
+    Cursor { at, end: at + size }
+}
+
+pub fn Cursor.u8(mut c: Cursor, bytes: [u8]) -> u32 fails { Error } { bytes[c.take(1)?].to_u32() }
+
+pub fn Cursor.u16(mut c: Cursor, bytes: [u8]) -> u32 fails { Error } {
+    std.bytes.load_u16_le(bytes, c.take(2)?).to_u32()
+}
+
+pub fn Cursor.u32(mut c: Cursor, bytes: [u8]) -> u32 fails { Error } { std.bytes.load_u32_le(bytes, c.take(4)?) }
+
+pub fn Cursor.uleb(mut c: Cursor, bytes: [u8]) -> u32 fails { Error } {
+    let value: u64 = 0
+    for i in 0u32..5 {
+        let byte = c.u8(bytes)?
+        value |= (byte & 127).to_u64() << (7 * i)
+        if byte < 128 && value <= std.u32.MAX_U64 { return value.to_u32() }
+    }
+    fail .Malformed { what: "ULEB128 number" }
+}
+
+pub fn Cursor.sleb(mut c: Cursor, bytes: [u8]) -> i32 fails { Error } {
+    let value: i64 = 0
+    for i in 0i64..5 {
+        let byte = c.u8(bytes)?
+        value |= (byte & 127).to_i64() << (7 * i)
+        if byte >= 128 { continue }
+        let spare = 57 - 7 * i
+        let signed = (value << spare) >> spare
+        if signed.to_i32().to_i64() == signed { return signed.to_i32() }
+        break
+    }
+    fail .Malformed { what: "SLEB128 number" }
+}
+
+pub fn Cursor.cstring(mut c: Cursor, bytes: [u8], what: str) -> str fails { Error } {
+    let start = c.at
+    while c.u8(bytes)? != 0 {}
+    text(bytes[start..c.at - 1], what)?
+}
+
+pub fn push_uleb(mut out: Vec<u8>, value: u32) {
+    let rest = value
+    while rest >= 128 {
+        out.push((128 | (rest & 127)).to_u8())
+        rest >>= 7
+    }
+    out.push(rest.to_u8())
+}
+
+pub fn push_sleb(mut out: Vec<u8>, value: i32) {
+    let rest = value
+    loop {
+        let digit = (rest & 127).to_u8()
+        rest >>= 7
+        if (rest == 0 && digit < 64) || (rest == -1 && digit >= 64) {
+            out.push(digit)
+            break
+        }
+        out.push(digit | 128)
+    }
+}

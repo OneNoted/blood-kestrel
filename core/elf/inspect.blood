@@ -1,0 +1,30 @@
+namespace elf
+
+pub fn File.inspect(file: File) -> str {
+    let kind = match file.kind { .Object => "object", .Executable => "executable", .Other(n) => "type $n" }
+    let out = "ELF32 RISC-V $kind entry ${rv.hex(file.entry)} flags ${rv.hex(file.flags)}\n"
+    for i in 1..file.sections.len() {
+        let s = file.sections[i]
+        out.push("[$i] ${s.name} address ${rv.hex(s.address)} size ${s.size} align ${s.align} flags ${rv.hex(s.flags)}\n")
+    }
+    for i in 1..file.symbols.len() {
+        let s = file.symbols[i]
+        out.push("symbol $i ${s.binding.name()} ${s.name} section ${s.place.number()} value ${rv.hex(s.value)} size ${s.size}\n")
+    }
+    for r in file.relocations {
+        let symbol = file.symbols[r.symbol].name
+        out.push("reloc ${file.sections[r.section].name}+${r.offset} ${r.kind} $symbol addend ${r.addend}\n")
+    }
+    out
+}
+
+pub fn describe_segments(entry: u32, segments: Vec<Segment>) -> str {
+    let out = "entry ${rv.hex(entry)}\n"
+    for s in segments {
+        let read = if s.flags & SEGMENT_READ != 0 { "r" } else { "-" }
+        let write = if s.flags & SEGMENT_WRITE != 0 { "w" } else { "-" }
+        let execute = if s.flags & SEGMENT_EXECUTE != 0 { "x" } else { "-" }
+        out.push("${rv.hex(s.address)} $read$write$execute file ${s.file_size} memory ${s.memory_size}\n")
+    }
+    out
+}

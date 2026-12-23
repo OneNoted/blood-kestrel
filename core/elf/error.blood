@@ -1,0 +1,26 @@
+namespace elf
+
+pub enum Error {
+    Truncated { what: str, at: u64 }
+    Malformed { what: str }
+    Unsupported { what: str }
+}
+
+impl std.Show for Error {
+    fn show(e: Error, mut out: str) {
+        match e {
+            .Truncated { what, at } => out.push("truncated $what at byte $at"),
+            .Malformed { what } => out.push("malformed $what"),
+            .Unsupported { what } => out.push("unsupported $what"),
+        }
+    }
+}
+
+pub fn check_span(bytes: [u8], at: u64, size: u64, what: str) fails { Error } {
+    if at > bytes.len() || size > bytes.len() - at { fail .Truncated { what: what.clone(), at } }
+}
+
+pub fn text(bytes: [u8], what: str) -> str fails { Error } {
+    if bytes.len() > 4096 || (bytes.any { b => b < 32 || b == 127 }) { fail .Malformed { what: what.clone() } }
+    std.text.from_utf8_slice(bytes) ?? fail Error.Malformed { what: what.clone() }
+}

@@ -1,0 +1,83 @@
+namespace ar
+
+pub const MAGIC: [u8; 8] = b"!<arch>\n"
+pub const THIN_MAGIC: [u8; 8] = b"!<thin>\n"
+priv const HEADER_SIZE: u64 = 60
+priv const MAX_MEMBERS: u64 = 65_536
+
+pub struct Member {
+    pub name: str
+    pub offset: u64
+    pub size: u64
+}
+
+pub fn is_archive(bytes: [u8]) -> bool { bytes.starts_with(MAGIC) }
+
+pub fn Member.contents(m: Member, archive: [u8]) -> [u8] from { archive } { archive[m.offset..m.offset + m.size] }
+
+pub fn members(bytes: [u8]) -> Vec<Member> fails { elf.Error } {
+    if bytes.starts_with(THIN_MAGIC) { fail .Unsupported { what: "thin archive" } }
+    if !is_archive(bytes) { fail .Unsupported { what: "file, expected an ar archive" } }
+    let members: Vec<Member> = []
+    let long_names: Option<Vec<u8>> = .None
+    let at = MAGIC.len()
+    while at < bytes.len() {
+        elf.check_span(bytes, at, HEADER_SIZE, "archive header")?
+        if bytes[at + 58] != '`' || bytes[at + 59] != '\n' { fail .Malformed { what: "archive header at byte $at" } }
+        let field = header_field(bytes[at..at + 16])?
+        let size = decimal(header_field(bytes[at + 48..at + 58])?)?
+        let offset = at + HEADER_SIZE
+        elf.check_span(bytes, offset, size, "archive member")?
+        at = offset + size
+        if at % 2 != 0 {
+            if at == bytes.len() || bytes[at] != '\n' { fail .Truncated { what: "archive padding", at } }
+            at += 1
+        }
+        if field == "/" || field == "/SYM64/" { continue }
+        if field == "//" {
+            if long_names is .Some(_) { fail .Malformed { what: "archive with two name tables" } }
+            long_names = .Some(bytes[offset..offset + size].to_vec())
+            continue
+        }
+        let member = read_member(bytes, long_names, field, offset, size)?
+        if member.name.starts_with("__.SYMDEF") { continue }
+        if members.len() >= MAX_MEMBERS { fail .Unsupported { what: "archive with more than $MAX_MEMBERS members" } }
+        members.push(member)
+    }
+    members
+}
+
+pub fn find(members: Vec<Member>, name: str) -> u64 fails { elf.Error } {
+    let matches = [i for i in 0..members.len() if members[i].name == name]
+    if matches.len() > 1 { fail .Unsupported { what: "extraction of '$name', which names several members" } }
+    matches.get(0) ?? fail elf.Error.Unsupported { what: "extraction of '$name', which is not a member" }
+}
+
+priv fn header_field(bytes: [u8]) -> str fails { elf.Error } { elf.text(bytes, "archive field")?.trim() }
+
+priv fn decimal(text: str) -> u64 fails { elf.Error } {
+    std.num.parse_u32(text).to_u64() catch { _ => fail elf.Error.Malformed { what: "archive number '$text'" } }
+}
+
+priv fn read_member(bytes: [u8], long_names: Option<Vec<u8>>, field: str, offset: u64, size: u64) -> Member fails { elf.Error } {
+    if field.starts_with("#1/") {
+        let count = decimal(field[3..].clone())?
+        if count > size { fail .Truncated { what: "archive member name", at: offset } }
+        let padded = bytes[offset..offset + count]
+        let name = elf.text(padded[0..padded.find_byte(0, count, 0)], "archive member name")?
+        return Member { name, offset: offset + count, size: size - count }
+    }
+    let name = if field.starts_with("/") { long_name(long_names, decimal(field[1..].clone())?)? }
+               else if field.ends_with("/") { field[..field.len() - 1].clone() }
+               else { field.clone() }
+    if name == "" { fail .Malformed { what: "archive member name" } }
+    Member { name, offset, size }
+}
+
+priv fn long_name(table: Option<Vec<u8>>, offset: u64) -> str fails { elf.Error } {
+    let .Some(names) = table else { fail .Malformed { what: "archive without a name table" } }
+    if offset >= names.len() || (offset > 0 && names[offset - 1] != '\n') { fail .Malformed { what: "archive name offset $offset" } }
+    let end = names.view_of().find_byte(offset, names.len(), '\n')
+    if end == names.len() || end == offset || names[end - 1] != '/' { fail .Truncated { what: "archive name", at: offset } }
+    elf.text(names.view_of()[offset..end - 1], "archive member name")?
+}

@@ -1,0 +1,74 @@
+namespace elf
+
+pub const WRITE: u32 = 1
+pub const ALLOCATE: u32 = 2
+pub const EXECUTE: u32 = 4
+pub const LINK_INFO: u32 = 64
+pub const COMPRESSED: u32 = 0x800
+pub const RETAIN: u32 = 0x20_0000
+
+@derive(Copy, Eq)
+pub enum SectionKind { Null, Progbits, Symtab, Strtab, Rela, Nobits, Rel, Attributes, Other(u32) }
+
+priv const SECTION_KINDS: [(SectionKind, u32); 8] = [
+    (.Null, 0), (.Progbits, 1), (.Symtab, 2), (.Strtab, 3), (.Rela, 4), (.Nobits, 8), (.Rel, 9), (.Attributes, 0x7000_0003),
+]
+
+pub fn SectionKind.from_number(number: u32) -> SectionKind {
+    for row in SECTION_KINDS {
+        if row.1 == number { return row.0 }
+    }
+    .Other(number)
+}
+
+pub fn SectionKind.number(kind: SectionKind) -> u32 {
+    if kind is .Other(number) { return number }
+    for row in SECTION_KINDS {
+        if row.0 == kind { return row.1 }
+    }
+    0
+}
+
+pub struct Section {
+    pub name: str = ""
+    pub kind: SectionKind
+    pub flags: u32
+    pub address: u32
+    pub offset: u64
+    pub size: u64
+    pub link: u64
+    pub info: u64
+    pub align: u64
+    pub entry_size: u64
+}
+
+pub fn Section.has(s: Section, flags: u32) -> bool { s.flags & flags == flags }
+
+pub fn Section.is_allocated(s: Section) -> bool { s.has(ALLOCATE) }
+
+@derive(Copy, Eq)
+pub enum Group { Text, Rodata, Data, Bss }
+
+pub const GROUPS: [Group; 4] = [.Text, .Rodata, .Data, .Bss]
+
+pub fn Group.name(g: Group) -> str {
+    match g { .Text => ".text", .Rodata => ".rodata", .Data => ".data", .Bss => ".bss" }
+}
+
+pub fn Group.flags(g: Group) -> u32 {
+    match g { .Text => ALLOCATE | EXECUTE, .Rodata => ALLOCATE, .Data | .Bss => ALLOCATE | WRITE }
+}
+
+pub fn Group.kind(g: Group) -> SectionKind { if g == .Bss { .Nobits } else { .Progbits } }
+
+pub fn Group.index(g: Group) -> u64 {
+    match g { .Text => 0, .Rodata => 1, .Data => 2, .Bss => 3 }
+}
+
+pub fn Group.for_section(name: str) -> Option<Group> {
+    for g in GROUPS {
+        let family = g.name()
+        if name == family || name.starts_with("$family.") { return .Some(g) }
+    }
+    .None
+}

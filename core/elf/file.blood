@@ -1,0 +1,217 @@
+namespace elf
+
+pub const HEADER_SIZE: u64 = 52
+pub const SEGMENT_SIZE: u64 = 32
+pub const SECTION_SIZE: u64 = 40
+pub const SYMBOL_SIZE: u64 = 16
+pub const RELOCATION_SIZE: u64 = 12
+pub const COMPACT_CODE: u32 = 1
+priv const MACHINE: u32 = 243
+priv const MAGIC: [u8; 7] = [0x7f, 'E', 'L', 'F', 1, 1, 1]
+
+@derive(Copy, Eq)
+pub enum Kind { Object, Executable, Other(u32) }
+
+pub struct File {
+    pub bytes: Vec<u8>
+    pub kind: Kind
+    pub entry: u32
+    pub flags: u32
+    pub sections: Vec<Section> = []
+    pub symbols: Vec<Symbol> = []
+    pub relocations: Vec<Relocation> = []
+}
+
+@derive(Copy)
+pub struct Segment {
+    pub offset: u64
+    pub address: u32
+    pub physical: u32
+    pub file_size: u64
+    pub memory_size: u64
+    pub flags: u32
+    pub align: u64
+}
+
+pub const SEGMENT_EXECUTE: u32 = 1
+pub const SEGMENT_WRITE: u32 = 2
+pub const SEGMENT_READ: u32 = 4
+
+priv fn u32_at(bytes: [u8], at: u64) -> u32 { std.bytes.load_u32_le(bytes, at) }
+
+priv fn u64_at(bytes: [u8], at: u64) -> u64 { std.bytes.load_u32_le(bytes, at).to_u64() }
+
+priv fn u16_at(bytes: [u8], at: u64) -> u32 { std.bytes.load_u16_le(bytes, at).to_u32() }
+
+pub fn is_elf(bytes: [u8]) -> bool { bytes.starts_with(b"\x7fELF") }
+
+pub fn File.read(move bytes: Vec<u8>) -> File fails { Error } {
+    check_span(bytes, 0, HEADER_SIZE, "ELF header")?
+    if !bytes.view_of().starts_with(MAGIC) { fail .Unsupported { what: "file, expected little-endian ELF32" } }
+    if u16_at(bytes, 18) != MACHINE || u32_at(bytes, 20) != 1 || u16_at(bytes, 40).to_u64() != HEADER_SIZE {
+        fail .Unsupported { what: "machine, expected RISC-V" }
+    }
+    let kind: Kind = match u16_at(bytes, 16) { 1 => .Object, 2 => .Executable, other => .Other(other) }
+    let file = File { kind, entry: u32_at(bytes, 24), flags: u32_at(bytes, 36), bytes }
+    file.read_sections()?
+    file.read_symbols()?
+    if file.kind == .Object { file.read_relocations()? }
+    file
+}
+
+pub fn File.contents(file: File, section: Section) -> [u8] from { file } {
+    if section.kind == .Nobits { return file.bytes.view_of()[0..0] }
+    file.bytes.view_of()[section.offset..section.offset + section.size]
+}
+
+pub fn File.is_compact(file: File) -> bool { file.flags & COMPACT_CODE != 0 }
+
+pub fn File.segments(file: File) -> Vec<Segment> fails { Error } {
+    let bytes = file.bytes.view_of()
+    let start = u64_at(bytes, 28)
+    let count = u16_at(bytes, 44).to_u64()
+    if start < HEADER_SIZE || count == 0 || count > 128 || u16_at(bytes, 42).to_u64() != SEGMENT_SIZE {
+        fail .Malformed { what: "program header table" }
+    }
+    check_span(bytes, start, count * SEGMENT_SIZE, "program header table")?
+    let segments: Vec<Segment> = []
+    for i in 0..count {
+        let at = start + i * SEGMENT_SIZE
+        match u32_at(bytes, at) {
+            1 => segments.push(read_segment(bytes, at)?),
+            2 | 3 => fail .Unsupported { what: "dynamic executable" },
+            _ => (),
+        }
+    }
+    segments
+}
+
+priv fn read_segment(bytes: [u8], at: u64) -> Segment fails { Error } {
+    let s = Segment {
+        offset: u64_at(bytes, at + 4), address: u32_at(bytes, at + 8), physical: u32_at(bytes, at + 12)
+        file_size: u64_at(bytes, at + 16), memory_size: u64_at(bytes, at + 20)
+        flags: u32_at(bytes, at + 24), align: u64_at(bytes, at + 28)
+    }
+    check_span(bytes, s.offset, s.file_size, "segment")?
+    let end = s.address.to_u64() + s.memory_size
+    if s.file_size > s.memory_size || end > std.u32.MAX_U64 + 1 { fail .Malformed { what: "segment size" } }
+    if s.align > 1 && (!is_power(s.align) || s.offset % s.align != s.address.to_u64() % s.align) {
+        fail .Malformed { what: "segment alignment" }
+    }
+    s
+}
+
+pub fn is_power(n: u64) -> bool { n != 0 && n & (n - 1) == 0 }
+
+pub fn align_up(value: u64, align: u64) -> u64 { (value + align - 1) / align * align }
+
+priv fn File.read_sections(mut file: File) fails { Error } {
+    let bytes = file.bytes.view_of()
+    let start = u64_at(bytes, 32)
+    let count = u16_at(bytes, 48).to_u64()
+    let names = u16_at(bytes, 50).to_u64()
+    if count == 0 && start == 0 && names == 0 { return }
+    let regular = u16_at(bytes, 46).to_u64() == SECTION_SIZE
+    if count == 0 || count > 4096 || start < HEADER_SIZE || names >= count || !regular {
+        fail .Malformed { what: "section table" }
+    }
+    check_span(bytes, start, count * SECTION_SIZE, "section table")?
+    let sections = [read_section(bytes, start + i * SECTION_SIZE)? for i in 0..count]
+    if sections[0].kind != .Null { fail .Malformed { what: "null section" } }
+    if names != 0 {
+        for i in 0..count {
+            let name = string_at(bytes, sections[names], u64_at(bytes, start + i * SECTION_SIZE))?
+            sections[i].name = name
+        }
+    }
+    file.sections = sections
+}
+
+priv fn read_section(bytes: [u8], at: u64) -> Section fails { Error } {
+    let s = Section {
+        kind: SectionKind.from_number(u32_at(bytes, at + 4)), flags: u32_at(bytes, at + 8), address: u32_at(bytes, at + 12)
+        offset: u64_at(bytes, at + 16), size: u64_at(bytes, at + 20), link: u64_at(bytes, at + 24)
+        info: u64_at(bytes, at + 28), align: u64_at(bytes, at + 32), entry_size: u64_at(bytes, at + 36)
+    }
+    if s.kind != .Nobits { check_span(bytes, s.offset, s.size, "section")? }
+    if s.align > 1 && !is_power(s.align) { fail .Malformed { what: "section alignment" } }
+    s
+}
+
+priv fn string_at(bytes: [u8], table: Section, offset: u64) -> str fails { Error } {
+    if table.kind != .Strtab || offset >= table.size { fail .Malformed { what: "string table reference" } }
+    let end = table.offset + table.size
+    let start = table.offset + offset
+    let stop = bytes.find_byte(start, end, 0)
+    if stop == end { fail .Truncated { what: "name", at: start } }
+    text(bytes[start..stop], "name")?
+}
+
+priv fn File.table(file: File, section: Section, entry: u64, limit: u64, what: str) -> u64 fails { Error } {
+    let count = section.size / entry
+    if section.entry_size != entry || section.size % entry != 0 || count > limit { fail .Malformed { what: what.clone() } }
+    count
+}
+
+priv fn File.symbol_table(file: File) -> Option<u64> fails { Error } {
+    let found: Option<u64> = .None
+    for i in 1..file.sections.len() {
+        if file.sections[i].kind != .Symtab { continue }
+        if found is .Some(_) { fail .Unsupported { what: "second symbol table" } }
+        found = .Some(i)
+    }
+    found
+}
+
+priv fn File.read_symbols(mut file: File) fails { Error } {
+    let .Some(index) = file.symbol_table()? else { return }
+    let bytes = file.bytes.view_of()
+    let table = file.sections[index]
+    let count = file.table(table, SYMBOL_SIZE, 131_072, "symbol table")?
+    if count == 0 || table.link >= file.sections.len() || table.info > count { fail .Malformed { what: "symbol table" } }
+    let symbols: Vec<Symbol> = []
+    for i in 0..count {
+        let at = table.offset + i * SYMBOL_SIZE
+        let info = bytes[at + 12].to_u32()
+        let symbol = Symbol {
+            name: string_at(bytes, file.sections[table.link], u64_at(bytes, at))?
+            value: u32_at(bytes, at + 4), size: u32_at(bytes, at + 8)
+            binding: Binding.from_number(info >> 4), kind: SymbolKind.from_number(info & 15)
+            place: Place.from_number(u16_at(bytes, at + 14))
+        }
+        if (symbol.binding == .Local) != (i < table.info) { fail .Malformed { what: "local symbol boundary" } }
+        if symbol.place is .Section(home) && home >= file.sections.len() { fail .Malformed { what: "section of symbol $i" } }
+        if i == 0 && (symbol.name != "" || info != 0 || symbol.value != 0 || symbol.size != 0 || symbol.place != .Undefined) {
+            fail .Malformed { what: "null symbol" }
+        }
+        symbols.push(symbol)
+    }
+    file.symbols = symbols
+}
+
+priv fn File.read_relocations(mut file: File) fails { Error } {
+    let symbols = file.symbol_table()?
+    let bytes = file.bytes.view_of()
+    let relocations: Vec<Relocation> = []
+    for table in file.sections {
+        if table.kind == .Rel { fail .Unsupported { what: "relocations without explicit addends" } }
+        if table.kind != .Rela { continue }
+        let count = file.table(table, RELOCATION_SIZE, 262_144 - relocations.len(), "relocation table")?
+        if table.info == 0 || table.info >= file.sections.len() || symbols != .Some(table.link) {
+            fail .Malformed { what: "relocation table" }
+        }
+        for i in 0..count {
+            let at = table.offset + i * RELOCATION_SIZE
+            let info = u32_at(bytes, at + 4)
+            let r = Relocation {
+                section: table.info, offset: u64_at(bytes, at), symbol: (info >> 8).to_u64()
+                kind: RelocationKind.from_number(info & 255), addend: u32_at(bytes, at + 8).to_i32()
+            }
+            if r.symbol >= file.symbols.len() || r.offset > file.sections[r.section].size {
+                fail .Malformed { what: "relocation $i" }
+            }
+            relocations.push(r)
+        }
+    }
+    file.relocations = relocations
+}

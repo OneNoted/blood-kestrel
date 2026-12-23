@@ -1,0 +1,130 @@
+namespace elf
+
+@derive(Copy, Eq)
+pub enum RelocationKind {
+    None
+    Word
+    Branch
+    Jump
+    Call
+    CallPlt
+    PcHigh
+    PcLowLoad
+    PcLowStore
+    High
+    LowLoad
+    LowStore
+    Add8
+    Add16
+    Add32
+    Sub8
+    Sub16
+    Sub32
+    Align
+    CompactBranch
+    CompactJump
+    Relax
+    Other(u32)
+}
+
+@derive(Copy)
+pub struct Relocation {
+    pub section: u64
+    pub offset: u64
+    pub kind: RelocationKind
+    pub symbol: u64
+    pub addend: i32
+}
+
+priv const RELOCATIONS: [(RelocationKind, u32, str); 22] = [
+    (.None, 0, "NONE"), (.Word, 1, "32"), (.Branch, 16, "BRANCH"), (.Jump, 17, "JAL"), (.Call, 18, "CALL"),
+    (.CallPlt, 19, "CALL_PLT"), (.PcHigh, 23, "PCREL_HI20"), (.PcLowLoad, 24, "PCREL_LO12_I"),
+    (.PcLowStore, 25, "PCREL_LO12_S"), (.High, 26, "HI20"), (.LowLoad, 27, "LO12_I"), (.LowStore, 28, "LO12_S"),
+    (.Add8, 33, "ADD8"), (.Add16, 34, "ADD16"), (.Add32, 35, "ADD32"),
+    (.Sub8, 37, "SUB8"), (.Sub16, 38, "SUB16"), (.Sub32, 39, "SUB32"),
+    (.Align, 43, "ALIGN"), (.CompactBranch, 44, "RVC_BRANCH"), (.CompactJump, 45, "RVC_JUMP"), (.Relax, 51, "RELAX"),
+]
+
+pub fn RelocationKind.from_number(number: u32) -> RelocationKind {
+    for row in RELOCATIONS {
+        if row.1 == number { return row.0 }
+    }
+    .Other(number)
+}
+
+pub fn RelocationKind.number(kind: RelocationKind) -> u32 {
+    if kind is .Other(number) { return number }
+    for row in RELOCATIONS {
+        if row.0 == kind { return row.1 }
+    }
+    0
+}
+
+impl std.Show for RelocationKind {
+    fn show(kind: RelocationKind, mut out: str) {
+        if kind is .Other(number) {
+            out.push("relocation $number")
+            return
+        }
+        for row in RELOCATIONS {
+            if row.0 == kind { out.push("R_RISCV_${row.2}") }
+        }
+    }
+}
+
+pub fn RelocationKind.is_hint(kind: RelocationKind) -> bool { kind is .None | .Relax | .Align }
+
+pub fn RelocationKind.is_pc_low(kind: RelocationKind) -> bool { kind is .PcLowLoad | .PcLowStore }
+
+pub fn RelocationKind.width(kind: RelocationKind) -> u64 {
+    match kind {
+        .Call | .CallPlt => 8,
+        .CompactBranch | .CompactJump => 2,
+        _ => 4,
+    }
+}
+
+pub fn RelocationKind.apply(kind: RelocationKind, mut image: Vec<u8>, at: u64, pc: u32, target: i64) fails { Error, rv.OutOfRange } {
+    let distance = target - pc.to_i64()
+    match kind {
+        .Word => image.put_u32_le(at, rv.WORD_RANGE.fit(target)?.to_u32()),
+        .High => patch_high(mut image, at, target.to_u32()),
+        .LowLoad | .LowStore => kind.apply_low(mut image, at, target.to_u32()),
+        .PcHigh => patch_high(mut image, at, distance.to_u32()),
+        .Call | .CallPlt => {
+            patch_high(mut image, at, distance.to_u32())
+            RelocationKind.LowLoad.apply_low(mut image, at + 4, distance.to_u32())
+        },
+        .Branch => patch_word(mut image, at, rv.BRANCH_FIELD, rv.branch_bits(rv.BRANCH_RANGE.fit(distance)?.to_i32())),
+        .Jump => patch_word(mut image, at, rv.JUMP_FIELD, rv.jump_bits(rv.JUMP_RANGE.fit(distance)?.to_i32())),
+        .CompactBranch => {
+            let offset = rv.COMPACT_BRANCH_RANGE.fit(distance)?.to_i32()
+            patch_half(mut image, at, 0xe383, rv.scatter(rv.BRANCH_PLACES, 1, offset))
+        },
+        .CompactJump => {
+            let offset = rv.COMPACT_JUMP_RANGE.fit(distance)?.to_i32()
+            patch_half(mut image, at, 0xe003, rv.scatter(rv.JUMP_PLACES, 1, offset))
+        },
+        _ => fail .Unsupported { what: "$kind" },
+    }
+}
+
+pub fn RelocationKind.apply_low(kind: RelocationKind, mut image: Vec<u8>, at: u64, value: u32) {
+    if kind is .LowStore | .PcLowStore {
+        patch_word(mut image, at, rv.store_bits(-1), rv.store_bits(rv.low_part(value)))
+    } else { patch_word(mut image, at, 0xfff0_0000, value << 20) }
+}
+
+priv fn patch_high(mut image: Vec<u8>, at: u64, value: u32) {
+    patch_word(mut image, at, 0xffff_f000, rv.high_part(value) << 12)
+}
+
+priv fn patch_word(mut image: Vec<u8>, at: u64, field: u32, bits: u32) {
+    let word = std.bytes.load_u32_le(image, at)
+    image.put_u32_le(at, (word & ~field) | bits)
+}
+
+priv fn patch_half(mut image: Vec<u8>, at: u64, keep: u32, bits: u32) {
+    let half = std.bytes.load_u16_le(image, at).to_u32()
+    image.put_u16_le(at, ((half & keep) | bits).to_u16())
+}

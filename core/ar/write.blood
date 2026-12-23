@@ -1,0 +1,67 @@
+namespace ar
+
+priv const SHORT_NAME: u64 = 15
+
+pub struct Entry {
+    pub name: str
+    pub bytes: Vec<u8>
+    pub exports: Vec<str>
+}
+
+pub fn write(entries: Vec<Entry>) -> Vec<u8> fails { elf.Error } {
+    if entries.len() > MAX_MEMBERS { fail .Unsupported { what: "archive with more than $MAX_MEMBERS members" } }
+    let long_names: Vec<u8> = []
+    let fields = [name_field(e.name, mut long_names)? for e in entries]
+    let symbols: Vec<u8> = []
+    let count: u64 = 0
+    for e in entries {
+        for name in e.exports {
+            symbols.push_str(name)
+            symbols.push(0)
+            count += 1
+        }
+    }
+    if symbols.len() % 2 != 0 { symbols.push(0) }
+    if long_names.len() % 2 != 0 { long_names.push('\n') }
+    let index_size = 4 + 4 * count + symbols.len()
+    let offset = MAGIC.len() + HEADER_SIZE + index_size
+    if !long_names.is_empty() { offset += HEADER_SIZE + long_names.len() }
+    let out: Vec<u8> = MAGIC.to_vec()
+    push_header(mut out, "/", index_size)
+    out.push_u32_be(count.to_u32())
+    for e in entries {
+        for _ in e.exports { out.push_u32_be(offset.to_u32()) }
+        offset += HEADER_SIZE + elf.align_up(e.bytes.len(), 2)
+        if offset > std.u32.MAX_U64 { fail .Unsupported { what: "archive above 4 GiB" } }
+    }
+    out.push_bytes(symbols)
+    if !long_names.is_empty() {
+        push_header(mut out, "//", long_names.len())
+        out.push_bytes(long_names)
+    }
+    for i in 0..entries.len() {
+        push_header(mut out, fields[i], entries[i].bytes.len())
+        out.push_bytes(entries[i].bytes)
+        if out.len() % 2 != 0 { out.push('\n') }
+    }
+    out
+}
+
+priv fn name_field(path: str, mut long_names: Vec<u8>) -> str fails { elf.Error } {
+    let name = std.path.file_name(path) ?? fail elf.Error.Unsupported { what: "archive member name '$path'" }
+    if name == "." || name == ".." || name.starts_with("__.SYMDEF") { fail .Unsupported { what: "archive member name '$name'" } }
+    let _ = elf.text(name, "archive member name")?
+    if name.len() <= SHORT_NAME && !name.contains(" ") { return "$name/" }
+    let field = "/${long_names.len()}"
+    long_names.push_str("$name/\n")
+    field
+}
+
+priv fn push_header(mut out: Vec<u8>, name: str, size: u64) {
+    let end = out.len() + HEADER_SIZE
+    out.push_str(name)
+    out.resize_u8(end - 44, ' ')
+    out.push_str("0           0     0     644     $size")
+    out.resize_u8(end - 2, ' ')
+    out.push_str("`\n")
+}

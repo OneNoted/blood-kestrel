@@ -1,0 +1,55 @@
+namespace dwarf
+
+@derive(Copy, Eq)
+pub struct Location {
+    pub file: u64
+    pub line: u32
+    pub column: u32 = 0
+    pub statement: bool = true
+}
+
+@derive(Copy)
+pub struct Row {
+    pub section: u64 = 0
+    pub start: u32
+    pub end: u32
+    pub at: Location
+}
+
+pub struct SourceMap {
+    pub paths: Vec<str> = []
+    pub rows: Vec<Row> = []
+}
+
+pub const MAX_ROWS: u64 = 262_144
+pub const MAX_FILES: u64 = 65_536
+
+pub fn SourceMap.is_empty(map: SourceMap) -> bool { map.rows.is_empty() }
+
+pub fn SourceMap.describe(map: SourceMap, at: Location) -> str { "${map.paths[at.file]}:${at.line}:${at.column}" }
+
+pub fn SourceMap.find(map: SourceMap, pc: u32) -> Option<Location> {
+    let low: u64 = 0
+    let high = map.rows.len()
+    while low < high {
+        let middle = (low + high) / 2
+        let row = map.rows[middle]
+        if pc < row.start { high = middle }
+        else if pc >= row.end { low = middle + 1 }
+        else { return if row.at.line == 0 { .None } else { .Some(row.at) } }
+    }
+    .None
+}
+
+pub fn SourceMap.is_same_line(map: SourceMap, a: Location, b: Location) -> bool {
+    a.line == b.line && map.paths[a.file] == map.paths[b.file]
+}
+
+pub fn SourceMap.listing(map: SourceMap) -> str {
+    let out = std.text.Builder.new()
+    for row in map.rows {
+        let mark = if row.at.statement { "S" } else { "-" }
+        out.push_line("${rv.hex(row.start)} ${rv.hex(row.end)} $mark ${map.describe(row.at)}")
+    }
+    out.finish()
+}

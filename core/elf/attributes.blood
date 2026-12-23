@@ -1,0 +1,54 @@
+namespace elf
+
+priv const ARCHITECTURE_TAG: u32 = 5
+
+pub fn attributes_section(e: rv.Extensions) -> NewSection {
+    let data: Vec<u8> = ['A', 0, 0, 0, 0]
+    data.push_str("riscv\0")
+    let group = data.len()
+    data.push_bytes([1, 0, 0, 0, 0, ARCHITECTURE_TAG.to_u8()])
+    data.push_str(e.architecture())
+    data.push(0)
+    data.put_u32_le(1, (data.len() - 1).to_u32())
+    data.put_u32_le(group + 1, (data.len() - group).to_u32())
+    NewSection { name: ".riscv.attributes", kind: .Attributes, data }
+}
+
+pub fn read_attributes(mut e: rv.Extensions, bytes: [u8]) fails { Error } {
+    let c = Cursor { end: bytes.len() }
+    if c.u8(bytes)? != 'A' { fail .Unsupported { what: "attribute format" } }
+    while !c.is_done() {
+        let start = c.at
+        let size = c.u32(bytes)?.to_u64()
+        if size < 5 || size > c.end - start { fail .Malformed { what: "attribute vendor length" } }
+        c.at = start
+        let vendor = c.part(size)?
+        vendor.at += 4
+        if vendor.cstring(bytes, "attribute vendor")? != "riscv" { continue }
+        while !vendor.is_done() { read_attribute_group(mut e, bytes, mut vendor)? }
+    }
+}
+
+priv fn read_attribute_group(mut e: rv.Extensions, bytes: [u8], mut c: Cursor) fails { Error } {
+    let start = c.at
+    let kind = c.uleb(bytes)?
+    let end = start + c.u32(bytes)?.to_u64()
+    if end < c.at || end > c.end { fail .Malformed { what: "attribute group length" } }
+    let group = c.part(end - c.at)?
+    if kind != 1 { return }
+    while !group.is_done() {
+        let tag = group.uleb(bytes)?
+        if tag % 2 == 0 {
+            let _ = group.uleb(bytes)?
+            continue
+        }
+        let value = group.cstring(bytes, "attribute")?
+        if tag == ARCHITECTURE_TAG && !e.merge(value) { fail .Unsupported { what: "architecture $value" } }
+    }
+}
+
+pub fn File.extensions(file: File, mut e: rv.Extensions) fails { Error } {
+    for s in file.sections {
+        if s.kind == .Attributes { read_attributes(mut e, file.contents(s))? }
+    }
+}

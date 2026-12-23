@@ -1,0 +1,56 @@
+namespace elf
+
+@derive(Copy, Eq)
+pub enum Binding { Local, Global, Weak, Other(u32) }
+
+@derive(Copy, Eq)
+pub enum SymbolKind { Untyped, Object, Function, Section, Other(u32) }
+
+@derive(Copy, Eq)
+pub enum Place { Undefined, Absolute, Common, Section(u64) }
+
+pub struct Symbol {
+    pub name: str
+    pub value: u32 = 0
+    pub size: u32 = 0
+    pub binding: Binding = .Local
+    pub kind: SymbolKind = .Untyped
+    pub place: Place = .Undefined
+}
+
+pub fn Binding.from_number(number: u32) -> Binding {
+    match number { 0 => .Local, 1 => .Global, 2 => .Weak, _ => .Other(number) }
+}
+
+pub fn Binding.number(b: Binding) -> u32 {
+    match b { .Local => 0, .Global => 1, .Weak => 2, .Other(number) => number }
+}
+
+pub fn Binding.name(b: Binding) -> str {
+    match b { .Local => "local", .Global => "global", .Weak => "weak", .Other(_) => "other" }
+}
+
+pub fn SymbolKind.from_number(number: u32) -> SymbolKind {
+    match number { 0 => .Untyped, 1 => .Object, 2 => .Function, 3 => .Section, _ => .Other(number) }
+}
+
+pub fn SymbolKind.number(k: SymbolKind) -> u32 {
+    match k { .Untyped => 0, .Object => 1, .Function => 2, .Section => 3, .Other(number) => number }
+}
+
+pub fn Place.from_number(number: u32) -> Place {
+    match number { 0 => .Undefined, 0xfff1 => .Absolute, 0xfff2 => .Common, _ => .Section(number.to_u64()) }
+}
+
+pub fn Place.number(p: Place) -> u32 {
+    match p { .Undefined => 0, .Absolute => 0xfff1, .Common => 0xfff2, .Section(index) => index.to_u32() }
+}
+
+pub fn Symbol.is_exported(s: Symbol) -> bool { s.binding != .Local && s.place != .Undefined && s.name != "" }
+
+pub fn Symbol.is_mapping(s: Symbol) -> bool {
+    for mark in ["$$x", "$$d"] {
+        if s.name == mark || s.name.starts_with("$mark.") { return true }
+    }
+    s.name.starts_with("$$xrv")
+}

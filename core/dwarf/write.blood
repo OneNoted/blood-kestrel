@@ -1,0 +1,80 @@
+namespace dwarf
+
+priv const HEADER_TAIL: [u8; 19] = [1, 1, 1, 251, 14, 13, 0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1, 0]
+priv const LINE_BASE: i64 = -5
+priv const LINE_RANGE: i64 = 14
+priv const FIRST_SPECIAL: i64 = 13
+
+pub fn SourceMap.write(map: SourceMap, mut out: Vec<u8>) -> Vec<u64> {
+    let address_fields: Vec<u64> = []
+    if map.is_empty() { return address_fields }
+    let start = out.len()
+    write_header(mut out, map.paths)
+    let last = Location { file: 1, line: 1 }
+    let address: u32 = 0
+    for i in 0..map.rows.len() {
+        let row = map.rows[i]
+        let continues = i > 0 && map.rows[i - 1].end == row.start
+        if !continues {
+            out.push_bytes([0, 5, 2])
+            address_fields.push(out.len())
+            out.push_u32_le(row.start)
+            last = Location { file: 1, line: 1 }
+            address = row.start
+        }
+        let next = Location { file: row.at.file + 1, ..row.at }
+        write_row(mut out, last, next, (row.start - address).to_i64())
+        last = next
+        address = row.start
+        if i + 1 == map.rows.len() || map.rows[i + 1].start != row.end {
+            out.push(2)
+            elf.push_uleb(mut out, row.end - row.start)
+            out.push_bytes([0, 1, 1])
+        }
+    }
+    out.put_u32_le(start, (out.len() - start - 4).to_u32())
+    address_fields
+}
+
+priv fn write_header(mut out: Vec<u8>, paths: Vec<str>) {
+    out.push_u32_le(0)
+    out.push_u16_le(4)
+    let size_field = out.len()
+    out.push_u32_le(0)
+    out.push_bytes(HEADER_TAIL)
+    for path in paths {
+        out.push_str(path)
+        out.push_bytes([0, 0, 0, 0])
+    }
+    out.push(0)
+    out.put_u32_le(size_field, (out.len() - size_field - 4).to_u32())
+}
+
+priv fn write_row(mut out: Vec<u8>, from: Location, to: Location, distance: i64) {
+    if to.statement != from.statement { out.push(6) }
+    if to.file != from.file {
+        out.push(4)
+        elf.push_uleb(mut out, to.file.to_u32())
+    }
+    if to.column != from.column {
+        out.push(5)
+        elf.push_uleb(mut out, to.column)
+    }
+    let lines = to.line.to_i64() - from.line.to_i64()
+    if lines >= LINE_BASE && lines < LINE_BASE + LINE_RANGE {
+        let special = FIRST_SPECIAL + distance * LINE_RANGE + lines - LINE_BASE
+        if special <= 255 {
+            out.push(special.to_u8())
+            return
+        }
+    }
+    if lines != 0 {
+        out.push(3)
+        elf.push_sleb(mut out, lines.to_i32())
+    }
+    if distance != 0 {
+        out.push(2)
+        elf.push_uleb(mut out, distance.to_u32())
+    }
+    out.push(1)
+}
