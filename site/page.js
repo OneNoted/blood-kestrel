@@ -4,12 +4,39 @@ import { paintLine } from "./paint.js";
 import { drawLamps, drawMatrix, drawTrace } from "./board.js";
 
 const PROGRAMS = {
-  hover: { speed: 40_000, ticksPerPixel: 3.6, button: 24, still: 3_000 },
-  beacon: { speed: 4_000, ticksPerPixel: 0.6, button: 0 },
-  pulse: { speed: 60, ticksPerPixel: 0.4, button: 24 },
-  checksum: { speed: 20, ticksPerPixel: 0.2, button: 24 },
-  banner: { speed: 20, ticksPerPixel: 0.2, button: 24 },
+  hover: {
+    speed: 40_000,
+    ticksPerPixel: 3.6,
+    button: 24,
+    still: 3_000,
+    about: document.getElementById("about").textContent,
+  },
+  beacon: {
+    speed: 4_000,
+    ticksPerPixel: 0.6,
+    button: 0,
+    about: "A lamp on pin 8, dimmed by short pulses. Hold the button and the pulses get three times as long. What you send to the serial port comes back.",
+  },
+  pulse: {
+    speed: 60,
+    ticksPerPixel: 0.4,
+    button: 24,
+    about: "Three kinds of interrupts. The software interrupt prints a colon and the timer four dots. What you send before the last dot comes back.",
+  },
+  checksum: {
+    speed: 20,
+    ticksPerPixel: 0.2,
+    button: 24,
+    about: "The FNV-1a hash of a short string, twenty instructions a second, so that you can follow it through the registers. At the end, step back to see how it came about.",
+  },
+  banner: {
+    speed: 20,
+    ticksPerPixel: 0.2,
+    button: 24,
+    about: "A boot message put together by macros, repeats and conditions. Click a line inside a macro to see the instructions it became.",
+  },
 };
+const LINKED = { ...PROGRAMS.hover, about: "This program came with the link. Kestrel assembles it here and runs it on a simulated chip. Nothing was uploaded." };
 const NAMES = "zero ra sp gp tp t0 t1 t2 s0 s1 a0 a1 a2 a3 a4 a5 a6 a7 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 t3 t4 t5 t6".split(" ");
 const MATRIX_PINS = 0xffffff;
 const FASTEST = 6;
@@ -123,6 +150,7 @@ function draw() {
   if (isMatrix) drawMatrix($("panel"), light.cells);
   else drawLamps($("panel"), light.pins);
   $("wiring").textContent = isMatrix ? "Pins 15 to 0 drive the columns, 16 to 23 the rows" : "One lamp for each of the 32 pins";
+  $("sideways").hidden = !isMatrix;
   drawTrace($("trace"), run, span(), { isMatrix, isSteady: isMatrix && isRunning && speed > 2000 });
   for (const [pin, leg] of legs.entries()) {
     leg.style.setProperty("--light", isMatrix && pin < 24 && speed > 300 ? Math.min(light.pins[pin] * 2, 1) : light.pins[pin]);
@@ -287,7 +315,9 @@ function press(level) {
 }
 
 function use(name, text) {
-  settings = PROGRAMS[name] ?? PROGRAMS.hover;
+  settings = PROGRAMS[name] ?? LINKED;
+  $("program").value = name;
+  $("about").textContent = settings.about;
   if (text !== undefined) source.value = text;
   source.scrollTop = 0;
   breakpoints = new Set();
@@ -300,7 +330,7 @@ function use(name, text) {
   const names = run ? run.program.sections.map((s) => s.name) : [];
   $("section").replaceChildren(new Option("Follow the program", ""), ...names.map((s) => new Option(s, s)));
   if (!run) return;
-  if (calm) run.advance(settings.still ?? 0);
+  run.advance(settings.still ?? 0);
   setRunning(!calm);
   draw();
 }
@@ -315,6 +345,11 @@ async function inflate(code) {
   const bytes = Uint8Array.from(atob(code.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
   return new Response(stream).text();
+}
+
+async function linkedSource() {
+  const code = /^#source=([\w-]+)$/.exec(location.hash)?.[1];
+  return code ? inflate(code).catch(() => undefined) : undefined;
 }
 
 function listen() {
@@ -415,6 +450,10 @@ function listen() {
   });
   for (const button of document.querySelectorAll("[data-try]")) button.addEventListener("click", () => attempt(button.dataset.try));
 
+  addEventListener("hashchange", async () => {
+    const text = await linkedSource();
+    if (text !== undefined) use("", text);
+  });
   new ResizeObserver(() => run && draw()).observe($("bench"));
   new IntersectionObserver(([entry]) => (isVisible = entry.isIntersecting)).observe($("bench"));
 }
@@ -441,11 +480,9 @@ function attempt(what) {
 
 async function start() {
   paintSource();
-  const shared = /^#source=([\w-]+)$/.exec(location.hash);
-  const [ready, text] = await Promise.all([load(fetch("kestrel.wasm")), shared ? inflate(shared[1]).catch(() => undefined) : undefined]);
+  const [ready, text] = await Promise.all([load(fetch("kestrel.wasm")), linkedSource()]);
   kestrel = ready;
   listen();
-  if (text !== undefined) $("program").value = "";
   use(text === undefined ? "hover" : "", text);
   document.documentElement.classList.add("is-ready");
 }

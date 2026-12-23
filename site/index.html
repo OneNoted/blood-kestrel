@@ -68,7 +68,7 @@
 <main>
   <div class="intro">
     <h1>Write RISC-V assembly and watch the chip run it</h1>
-    <p>This program draws the bird on a simulated chip, live in this page. Flip a 1 in the code, hold the button, or slow the clock until only one row is lit.</p>
+    <p id="about">Kestrel assembles this program and runs it on a simulated chip. Flip a 1 in the code, hold the button, or slow the clock until only one row is lit.</p>
   </div>
 
   <section class="bench" id="bench" aria-label="Playground">
@@ -175,10 +175,10 @@
           <select id="program">
             <option value="" hidden>From a link</option>
             <option value="hover" selected>Hovering kestrel</option>
-            <option value="beacon">Lamp with a dimmer button</option>
-            <option value="pulse">Timer and serial interrupts</option>
-            <option value="checksum">Checksum of a string</option>
-            <option value="banner">Boot message from macros</option>
+            <option value="beacon">Dimmable lamp</option>
+            <option value="pulse">Three interrupts</option>
+            <option value="checksum">Checksum</option>
+            <option value="banner">Boot message</option>
           </select>
         </label>
         <button id="share" type="button">Copy link</button>
@@ -200,7 +200,7 @@
 
     <figure class="scope">
       <canvas id="trace" role="img" aria-label="Levels of pins 0 to 31 over the last ticks"></canvas>
-      <figcaption>Every pin over time, pin 0 at the top. The rows are scanned one after another, so the bird lies on its side in the trace.</figcaption>
+      <figcaption>Every pin over time, pin 0 at the top. <span id="sideways">The rows are scanned one after another, so the bird lies on its side in the trace.</span></figcaption>
     </figure>
 
     <div class="ports">
