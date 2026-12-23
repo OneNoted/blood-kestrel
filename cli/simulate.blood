@@ -51,20 +51,18 @@ pub fn debug(path: str, script: Option<str>, power: Power) needs { std.sys.Fs, s
 
 priv fn converse(mut session: debug.Session) needs { std.sys.Stdio } fails { Failure } {
     let is_person = std.sys.Stdio.is_tty(0)
-    let pending = std.bytes.Bytes.new()
+    let input = std.io.StdinLineReader.new(std.io.Options {})
     loop {
         if is_person { say(PROMPT)? }
-        let end = pending.view_of().find_byte(0, pending.len(), '\n')
-        while end == pending.len() {
-            let count = std.sys.Stdio.read_in(mut pending) catch { e => fail refused("$e") }
-            if count == 0 {
-                if is_person { say("\n")? }
-                return
-            }
-            end = pending.view_of().find_byte(0, pending.len(), '\n')
+        let next = input.next_line_bytes() catch {
+            std.io.TooLong { .. } => fail refused("a debugger command is too long"),
+            std.sys.IoError { .. } => fail refused("stdin cannot be read"),
         }
-        let line = std.text.from_utf8_lossy(pending.view_range(0, end))
-        pending.consume(end + 1)
+        let .Some(bytes) = next else {
+            if is_person { say("\n")? }
+            return
+        }
+        let line = std.text.from_utf8_lossy(bytes)
         if line.trim() is "quit" | "exit" { return }
         let answer = session.execute(line) catch { e => "error: $e" }
         if answer != "" { say("$answer\n")? }
