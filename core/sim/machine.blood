@@ -41,7 +41,9 @@ pub fn Machine.reset(file: elf.File, b: board.Board) -> Machine fails { image.Er
 pub fn Machine.boot_image(firmware: image.Image, b: board.Board, isa: Isa) -> Machine fails { image.Error } {
     let entry = firmware.entry ?? fail image.Error.Invalid { why: "the image has no entry address" }
     for r in firmware.ranges {
-        if !b.flash.holds(r.address, r.data.len()) { fail .Invalid { why: "bytes outside flash at ${rv.hex(r.address)}" } }
+        if !b.flash.holds(r.address, r.data.len()) {
+            fail .Invalid { why: "bytes outside flash at ${rv.hex(r.address)}" }
+        }
     }
     let flash = firmware.flatten(b.flash.base, ERASED)?
     let machine = Machine.power_on(b, move flash, entry, isa == .Rv32imc)

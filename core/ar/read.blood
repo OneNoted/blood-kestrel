@@ -76,8 +76,12 @@ priv fn read_member(bytes: [u8], long_names: Option<Vec<u8>>, field: str, offset
 
 priv fn long_name(table: Option<Vec<u8>>, offset: u64) -> str fails { elf.Error } {
     let .Some(names) = table else { fail .Malformed { what: "archive without a name table" } }
-    if offset >= names.len() || (offset > 0 && names[offset - 1] != '\n') { fail .Malformed { what: "archive name offset $offset" } }
+    if offset >= names.len() || (offset > 0 && names[offset - 1] != '\n') {
+        fail .Malformed { what: "archive name offset $offset" }
+    }
     let end = names.view_of().find_byte(offset, names.len(), '\n')
-    if end == names.len() || end == offset || names[end - 1] != '/' { fail .Truncated { what: "archive name", at: offset } }
+    if end == names.len() || end == offset || names[end - 1] != '/' {
+        fail .Truncated { what: "archive name", at: offset }
+    }
     elf.text(names.view_of()[offset..end - 1], "archive member name")?
 }

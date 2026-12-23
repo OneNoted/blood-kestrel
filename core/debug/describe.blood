@@ -36,7 +36,8 @@ pub fn Session.describe_registers(s: Session, subjects: Vec<Subject>) -> str fai
     for i in 0..32 {
         let r = rv.Reg((i & 31).to_u32())
         let name = r.abi_name()
-        out.push("${if i % 4 == 0 { "\n" } else { "  " }}$name${std.text.repeat(" ", 5 - name.len())}${rv.hex(s.machine.hart.read(r))}")
+        out.push(if i % 4 == 0 { "\n" } else { "  " })
+        out.push("$name${std.text.repeat(" ", 5 - name.len())}${rv.hex(s.machine.hart.read(r))}")
     }
     out
 }

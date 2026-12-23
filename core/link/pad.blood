@@ -34,7 +34,9 @@ priv fn settle_pads(mut pads: Vec<Pad>, code: [u8], section: elf.Section, compac
         let align: u64 = 1
         while align <= p.size { align *= 2 }
         let step = align - p.size
-        if align > section.align || (step != 4 && step != 2) { fail .Malformed { what: "alignment pad of ${p.size} bytes" } }
+        if align > section.align || (step != 4 && step != 2) {
+            fail .Malformed { what: "alignment pad of ${p.size} bytes" }
+        }
         let start = p.start - removed
         p.keep = elf.align_up(start, align) - start
         if p.keep > p.size || p.keep % 2 != 0 || (!compact && p.keep % 4 != 0) {

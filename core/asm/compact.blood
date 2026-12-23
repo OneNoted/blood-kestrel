@@ -62,7 +62,9 @@ priv fn compact(s: script.Statement) -> rv.Compact fails { script.Error } {
         "c.lui" => {
             let rd = register(a[0])?
             let value = rv.sign_extend(number(a[1], rv.UPPER_RANGE)?.to_u32(), 20)
-            if rd == rv.SP || value == 0 { fail script.bad("c.lui needs a nonzero value and a register other than sp") }
+            if rd == rv.SP || value == 0 {
+                fail script.bad("c.lui needs a nonzero value and a register other than sp")
+            }
             .LoadUpper { rd, value: script.fit(rv.COMPACT_IMMEDIATE_RANGE, value.to_i64())?.to_i32() }
         },
         "c.lw" | "c.sw" => {

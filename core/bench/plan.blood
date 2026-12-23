@@ -103,7 +103,9 @@ pub fn Plan.parse(source: str) -> Plan fails { script.Error } {
                 },
                 "send" | "seen" | "drive" | "check" => {
                     let event = Event { line: line.number, action: action(s)?, tick: script.number(s.operands[0])? }
-                    if !events.is_empty() && event.tick < events[events.len() - 1].tick { fail script.bad("events must be in tick order") }
+                    if !events.is_empty() && event.tick < events[events.len() - 1].tick {
+                        fail script.bad("events must be in tick order")
+                    }
                     events.push(event)
                 },
                 _ => fail script.bad("unknown or repeated bench operation '${s.name}'"),

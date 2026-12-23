@@ -241,7 +241,12 @@ priv fn expected_value(text: str) -> Place fails { script.Error } {
 priv fn expectation(s: script.Statement) -> Expectation fails { script.Error } {
     let a = s.operands
     s.expect_between(2, 3)?
-    let width: Option<rv.Width> = match a[0] { "word" => .Some(.Word), "half" => .Some(.Half), "byte" => .Some(.Byte), _ => .None }
+    let width: Option<rv.Width> = match a[0] {
+        "word" => .Some(.Word),
+        "half" => .Some(.Half),
+        "byte" => .Some(.Byte),
+        _ => .None,
+    }
     if width is .Some(width) {
         s.expect(3)?
         return .Memory { width, at: Place.parse(a[1])?, value: expected_value(a[2])? }

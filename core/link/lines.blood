@@ -22,8 +22,15 @@ priv fn Unit.relocate_lines(unit: Unit, mut program: Vec<u8>, mut origins: Map<u
     relocations.sort_by_key { r => r.offset }
     while i < relocations.len() {
         let r = relocations[i]
-        let width: u64 = match r.kind { .Word | .Add32 => 4, .Add16 => 2, .Add8 => 1, _ => fail .Unsupported { what: "${r.kind} in .debug_line" } }
-        if r.offset < end || r.offset + width > program.len() { fail .Malformed { what: ".debug_line relocation at ${r.offset}" } }
+        let width: u64 = match r.kind {
+            .Word | .Add32 => 4,
+            .Add16 => 2,
+            .Add8 => 1,
+            _ => fail .Unsupported { what: "${r.kind} in .debug_line" },
+        }
+        if r.offset < end || r.offset + width > program.len() {
+            fail .Malformed { what: ".debug_line relocation at ${r.offset}" }
+        }
         end = r.offset + width
         i += 1
         if r.kind == .Word {
@@ -66,7 +73,9 @@ pub fn patch_delta(mut program: Vec<u8>, file: elf.File, add: elf.Relocation, su
     let old: u64 = 0
     for i in 0..width { old |= program[add.offset + i.to_u64()].to_u64() << (8 * i) }
     let result = old.to_i64() + a.value.to_i64() + add.addend.to_i64() - b.value.to_i64() - sub.addend.to_i64()
-    if result < 0 || result >= (1u64 << (8 * width)).to_i64() { fail .Malformed { what: "line delta, which overflows its field" } }
+    if result < 0 || result >= (1u64 << (8 * width)).to_i64() {
+        fail .Malformed { what: "line delta, which overflows its field" }
+    }
     for i in 0..width { program[add.offset + i.to_u64()] = (result.to_u64() >> (8 * i)).to_u8() }
 }
 
@@ -80,7 +89,9 @@ pub fn Plan.source_lines(plan: Plan) -> Vec<u8> fails { Error } {
         if map.is_empty() { continue }
         rows += map.rows.len()
         files += 1 + map.paths.len()
-        if rows > dwarf.MAX_ROWS || files > dwarf.MAX_FILES { fail .Unplaceable { why: "the linked line table is too large" } }
+        if rows > dwarf.MAX_ROWS || files > dwarf.MAX_FILES {
+            fail .Unplaceable { why: "the linked line table is too large" }
+        }
         let _ = map.write(mut out)
     }
     out
@@ -92,7 +103,9 @@ priv fn Unit.settle_lines(unit: Unit, raw: dwarf.SourceMap) -> dwarf.SourceMap f
     for row in raw.rows {
         if row.section == 0 { fail .Malformed { what: "line sequence without an address relocation" } }
         if unit.groups[row.section] is .None { continue }
-        if row.end.to_u64() > unit.file.sections[row.section].size { fail .Malformed { what: "source range beyond its section" } }
+        if row.end.to_u64() > unit.file.sections[row.section].size {
+            fail .Malformed { what: "source range beyond its section" }
+        }
         let start = unit.address_of(row.section, row.start.to_u64())
         let end = unit.address_of(row.section, row.end.to_u64())
         let path = raw.paths[row.at.file]

@@ -106,7 +106,8 @@ pub fn Session.resume(mut s: Session, until: Until, ticks: u32) -> str fails { s
         if i == ticks { break }
         if s.advance() is .Some(arrival) { return s.pause(arrival) }
     }
-    s.pause(if until is .Steps { Arrival { stop: .Step, reason: "step" } } else { Arrival { stop: .Limit, reason: "tick limit" } })
+    if until is .Steps { return s.pause(Arrival { stop: .Step, reason: "step" }) }
+    s.pause(Arrival { stop: .Limit, reason: "tick limit" })
 }
 
 priv fn Session.advance(mut s: Session) -> Option<Arrival> {
@@ -125,7 +126,8 @@ priv fn Session.advance(mut s: Session) -> Option<Arrival> {
     s.history.push_back(Event { number: s.ticks, pc, next, result: s.result_of(tick), tick })
     if transfer is .Some(access) {
         for watch in s.watches {
-            if watch.sees(access) { return .Some(Arrival { stop: .Watch, reason: "watch ${describe_access(access)} from ${s.name(pc)}" }) }
+            if !watch.sees(access) { continue }
+            return .Some(Arrival { stop: .Watch, reason: "watch ${describe_access(access)} from ${s.name(pc)}" })
         }
     }
     .None

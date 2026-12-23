@@ -72,7 +72,9 @@ priv fn Section.align_to(mut s: Section, statement: script.Statement, compact: b
         if amount > 16 { fail script.bad("alignment exponent exceeds 16") }
         amount = 1 << amount
     }
-    if !elf.is_power(amount.to_u64()) || amount > MAX_ALIGN { fail script.bad("alignment must be a power of two up to $MAX_ALIGN") }
+    if !elf.is_power(amount.to_u64()) || amount > MAX_ALIGN {
+        fail script.bad("alignment must be a power of two up to $MAX_ALIGN")
+    }
     let align = amount.to_u64()
     let padding = elf.align_up(s.data.len(), align) - s.data.len()
     s.align = std.num.max(s.align, align)

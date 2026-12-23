@@ -91,12 +91,16 @@ pub fn Memory.fetch(m: Memory, pc: u32) -> Fetched fails { Fault } {
 pub fn Memory.instruction_size(m: Memory) -> u32 { if m.is_compact { 2 } else { 4 } }
 
 pub fn Memory.load(file: elf.File) -> Memory fails { elf.Error } {
-    if file.kind != .Executable || file.flags > elf.COMPACT_CODE { fail .Unsupported { what: "file, expected a static RV32 executable" } }
+    if file.kind != .Executable || file.flags > elf.COMPACT_CODE {
+        fail .Unsupported { what: "file, expected a static RV32 executable" }
+    }
     let memory = Memory { is_compact: file.is_compact() }
     let total: u64 = 0
     for s in file.segments()? {
         if s.memory_size == 0 { continue }
-        if board.overlaps_device(s.address, s.memory_size) { fail .Unsupported { what: "segment on top of the devices" } }
+        if board.overlaps_device(s.address, s.memory_size) {
+            fail .Unsupported { what: "segment on top of the devices" }
+        }
         for r in memory.regions {
             let start = s.address.to_u64()
             if r.address.to_u64() < start + s.memory_size && start < r.address.to_u64() + r.data.len() {

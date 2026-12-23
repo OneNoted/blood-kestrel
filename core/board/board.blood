@@ -35,7 +35,9 @@ priv fn capacity(text: str) -> u32 fails { script.Error } {
 priv fn bank(s: script.Statement, align: u32) -> Bank fails { script.Error } {
     s.expect(2)?
     let b = Bank { base: script.number(s.operands[0])?, size: capacity(s.operands[1])? }
-    if b.base % align != 0 || b.size % align != 0 { fail script.bad("${s.name} base and size must be multiples of $align") }
+    if b.base % align != 0 || b.size % align != 0 {
+        fail script.bad("${s.name} base and size must be multiples of $align")
+    }
     if b.end() > std.u32.MAX_U64 { fail script.bad("the end of ${s.name} must fit a 32-bit pointer") }
     if overlaps_device(b.base, b.size.to_u64()) { fail script.bad("${s.name} overlaps the devices") }
     b

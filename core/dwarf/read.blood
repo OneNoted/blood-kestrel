@@ -100,13 +100,17 @@ priv fn read_program(
             state = State { statement: header.statement }
             continue
         }
-        if state.file >= header.files.len() || header.files[state.file] == "" { fail .Malformed { what: "source file index" } }
+        if state.file >= header.files.len() || header.files[state.file] == "" {
+            fail .Malformed { what: "source file index" }
+        }
         if state.line < 0 || state.line > std.i32.MAX.to_i64() { fail .Malformed { what: "source line number" } }
         previous = .Some(state)
     }
     if previous is .Some(_) { fail .Truncated { what: "line sequence", at: unit.at } }
     path_bytes += header.path_bytes
-    if path_bytes > 4 * MAX_PATH_BYTES || first_file + header.files.len() > MAX_FILES { fail .Unsupported { what: "number of source paths" } }
+    if path_bytes > 4 * MAX_PATH_BYTES || first_file + header.files.len() > MAX_FILES {
+        fail .Unsupported { what: "number of source paths" }
+    }
     map.paths.append_move(move header.files)
 }
 
@@ -151,7 +155,9 @@ priv fn Header.extended(
             .Continue
         },
         3 => {
-            if header.version >= 5 || !header.read_legacy_file(bytes, mut args)? { fail .Malformed { what: "DW_LNE_define_file" } }
+            if header.version >= 5 || !header.read_legacy_file(bytes, mut args)? {
+                fail .Malformed { what: "DW_LNE_define_file" }
+            }
             .Continue
         },
         _ => return .Continue,
@@ -163,15 +169,21 @@ priv fn Header.extended(
 priv fn read_header(bytes: [u8], mut unit: elf.Cursor, strings: Strings) -> Header fails { elf.Error } {
     let version = unit.u16(bytes)?
     if version < 2 || version > 5 { fail .Unsupported { what: "DWARF line version $version" } }
-    if version == 5 && (unit.u8(bytes)? != 4 || unit.u8(bytes)? != 0) { fail .Unsupported { what: "line address size" } }
+    if version == 5 && (unit.u8(bytes)? != 4 || unit.u8(bytes)? != 0) {
+        fail .Unsupported { what: "line address size" }
+    }
     let c = unit.part(unit.u32(bytes)?.to_u64())?
     let step = c.u8(bytes)?
-    if version >= 4 && c.u8(bytes)? != 1 { fail .Unsupported { what: "line table with several operations per instruction" } }
+    if version >= 4 && c.u8(bytes)? != 1 {
+        fail .Unsupported { what: "line table with several operations per instruction" }
+    }
     let statement = c.u8(bytes)?
     let line_base = rv.sign_extend(c.u8(bytes)?, 8)
     let line_range = c.u8(bytes)?
     let first_special = c.u8(bytes)?
-    if step == 0 || statement > 1 || line_range == 0 || first_special == 0 { fail .Malformed { what: "line table header" } }
+    if step == 0 || statement > 1 || line_range == 0 || first_special == 0 {
+        fail .Malformed { what: "line table header" }
+    }
     let header = Header { version, step, statement: statement == 1, line_base, line_range, first_special }
     for _ in 1..first_special { header.operand_counts.push(c.u8(bytes)?) }
     if version == 5 {
@@ -184,7 +196,9 @@ priv fn read_header(bytes: [u8], mut unit: elf.Cursor, strings: Strings) -> Head
 
 priv fn Header.count_path(mut header: Header, path: str, count: u64) fails { elf.Error } {
     header.path_bytes += path.len()
-    if header.path_bytes > MAX_PATH_BYTES || count >= MAX_FILES { fail .Unsupported { what: "size of a line table's paths" } }
+    if header.path_bytes > MAX_PATH_BYTES || count >= MAX_FILES {
+        fail .Unsupported { what: "size of a line table's paths" }
+    }
 }
 
 priv fn Header.add_directory(mut header: Header, path: str) fails { elf.Error } {

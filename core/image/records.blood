@@ -139,7 +139,9 @@ priv fn Motorola.record(mut state: Motorola, text: str) fails { Error } {
         _ => fail .Invalid { why: "unknown S-record type" },
     }
     let bytes = decode_record(text, 2, 255)?
-    if bytes.len() < width + 2 || bytes.len() != bytes[0].to_u64() + 1 { fail .Invalid { why: "incorrect byte count" } }
+    if bytes.len() < width + 2 || bytes.len() != bytes[0].to_u64() + 1 {
+        fail .Invalid { why: "incorrect byte count" }
+    }
     let address = big_endian(bytes.view_of()[1..1 + width])
     let data = bytes.view_of()[1 + width..bytes.len() - 1]
     match kind {
@@ -150,7 +152,9 @@ priv fn Motorola.record(mut state: Motorola, text: str) fails { Error } {
         '1' | '2' | '3' => {
             if state.is_counted { fail .Invalid { why: "data after the record count" } }
             if state.width is .Some(first) && first != width { fail .Invalid { why: "mixed address widths" } }
-            if address.to_u64() + data.len() > 1u64 << (8 * width) { fail .Invalid { why: "record exceeds its address width" } }
+            if address.to_u64() + data.len() > 1u64 << (8 * width) {
+                fail .Invalid { why: "record exceeds its address width" }
+            }
             state.width = .Some(width)
             state.records += 1
             state.image.add(address, data)?
@@ -158,7 +162,9 @@ priv fn Motorola.record(mut state: Motorola, text: str) fails { Error } {
         _ => {
             if !data.is_empty() || state.records == 0 { fail .Invalid { why: "misplaced control record" } }
             if kind is '5' | '6' {
-                if state.is_counted || address != state.records { fail .Invalid { why: "incorrect or repeated record count" } }
+                if state.is_counted || address != state.records {
+                    fail .Invalid { why: "incorrect or repeated record count" }
+                }
                 state.is_counted = true
                 return
             }

@@ -7,7 +7,8 @@ impl cli.Value for Number {
     fn kind() -> cli.Kind { .One }
     fn read(move texts: Vec<str>) -> Self fails { cli.ValueError } {
         let text = texts[texts.len() - 1].clone()
-        Number { value: script.number(text) catch { _ => fail cli.ValueError { text, expected: "a 32-bit number such as 0x80000000" } } }
+        let value = script.number(text) ?? fail cli.ValueError { text, expected: "a 32-bit number such as 0x80000000" }
+        Number { value }
     }
     fn choices() -> Vec<str> { [] }
 }

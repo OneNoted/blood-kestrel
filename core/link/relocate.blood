@@ -38,7 +38,9 @@ priv fn Unit.high_parts(unit: Unit) -> Map<u32, u64> fails { Error } {
         let r = unit.file.relocations[i]
         if r.kind != .PcHigh || unit.groups[r.section] is .None { continue }
         let pc = unit.address_of(r.section, r.offset)
-        if anchors.contains(pc) { fail unit.locate_problem(r, .Invalid { why: "duplicate PCREL_HI20 at ${rv.hex(pc)}" }) }
+        if anchors.contains(pc) {
+            fail unit.locate_problem(r, .Invalid { why: "duplicate PCREL_HI20 at ${rv.hex(pc)}" })
+        }
         anchors.insert(pc, i)
     }
     anchors
@@ -49,8 +51,12 @@ priv fn Plan.relocate(
 ) fails { Problem } {
     let width = r.kind.width()
     let .Some(group) = unit.groups[r.section] else { return }
-    if group == .Bss || r.offset + width > unit.file.sections[r.section].size { fail .Invalid { why: "relocation outside stored bytes" } }
-    if overlaps_pad(unit.pads[r.section], r.offset, width) { fail .Invalid { why: "relocation overlaps alignment padding" } }
+    if group == .Bss || r.offset + width > unit.file.sections[r.section].size {
+        fail .Invalid { why: "relocation outside stored bytes" }
+    }
+    if overlaps_pad(unit.pads[r.section], r.offset, width) {
+        fail .Invalid { why: "relocation overlaps alignment padding" }
+    }
     let pc = unit.address_of(r.section, r.offset)
     let at = plan.offset_of(group, pc)
     let target = plan.resolve(unit, r.symbol)?

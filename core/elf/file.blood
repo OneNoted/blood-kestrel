@@ -149,7 +149,9 @@ priv fn string_at(bytes: [u8], table: Section, offset: u64) -> str fails { Error
 
 priv fn File.table(file: File, section: Section, entry: u64, limit: u64, what: str) -> u64 fails { Error } {
     let count = section.size / entry
-    if section.entry_size != entry || section.size % entry != 0 || count > limit { fail .Malformed { what: what.clone() } }
+    if section.entry_size != entry || section.size % entry != 0 || count > limit {
+        fail .Malformed { what: what.clone() }
+    }
     count
 }
 
@@ -168,7 +170,9 @@ priv fn File.read_symbols(mut file: File) fails { Error } {
     let bytes = file.bytes.view_of()
     let table = file.sections[index]
     let count = file.table(table, SYMBOL_SIZE, 131_072, "symbol table")?
-    if count == 0 || table.link >= file.sections.len() || table.info > count { fail .Malformed { what: "symbol table" } }
+    if count == 0 || table.link >= file.sections.len() || table.info > count {
+        fail .Malformed { what: "symbol table" }
+    }
     let symbols: Vec<Symbol> = []
     for i in 0..count {
         let at = table.offset + i * SYMBOL_SIZE
@@ -180,7 +184,9 @@ priv fn File.read_symbols(mut file: File) fails { Error } {
             place: Place.from_number(u16_at(bytes, at + 14))
         }
         if (symbol.binding == .Local) != (i < table.info) { fail .Malformed { what: "local symbol boundary" } }
-        if symbol.place is .Section(home) && home >= file.sections.len() { fail .Malformed { what: "section of symbol $i" } }
+        if symbol.place is .Section(home) && home >= file.sections.len() {
+            fail .Malformed { what: "section of symbol $i" }
+        }
         if i == 0 && (symbol.name != "" || info != 0 || symbol.value != 0 || symbol.size != 0 || symbol.place != .Undefined) {
             fail .Malformed { what: "null symbol" }
         }

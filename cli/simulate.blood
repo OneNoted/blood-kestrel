@@ -24,7 +24,9 @@ priv fn run_cluster(
     program: Program, power: Power, ticks: Number, count: Number, options: ScheduleOptions,
 ) -> u8 needs { std.sys.Stdio } fails { Failure } {
     let .Executable(file) = program else { fail refused("--harts needs an ELF executable") }
-    if power.board is .Some(_) || power.serial is .Some(_) { fail refused("--harts goes without --board and --serial") }
+    if power.board is .Some(_) || power.serial is .Some(_) {
+        fail refused("--harts goes without --board and --serial")
+    }
     let harts = sim.HartCount.check(count.value.to_u64()) ?? fail refused("--harts takes 1 to 8")
     let quantum = sim.Quantum.check(options.quantum.value) ?? fail refused("--quantum takes 1 to 10000")
     let schedule = sim.Schedule { quantum, seed: options.seed.value }

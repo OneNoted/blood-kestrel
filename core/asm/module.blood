@@ -106,7 +106,9 @@ priv fn Section.assemble_code(
     if section.group != .Text { fail script.bad("instructions belong in .text") }
     let start = section.data.len()
     let is_compact = s.name.starts_with("c.")
-    if start % 2 != 0 || (!is_compact && !extensions.compact && start % 4 != 0) { fail script.bad("unaligned instruction") }
+    if start % 2 != 0 || (!is_compact && !extensions.compact && start % 4 != 0) {
+        fail script.bad("unaligned instruction")
+    }
     match s.name {
         "la" | "lla" | "call" | "tail" => section.emit_address_pair(s)?,
         "li" => section.emit_constant(s)?,
@@ -197,11 +199,15 @@ priv fn Module.define_constant(mut m: Module, s: script.Statement) fails { scrip
     script.check_name(name)?
     if rv.Reg.named(name) is .Some(_) { fail script.bad("constant '$name' is the name of a register") }
     let is_mutable = s.name == ".set"
-    if m.constants.lookup(name) is .Some(old) && !(old.is_mutable && is_mutable) { fail script.bad("constant '$name' cannot change") }
+    if m.constants.lookup(name) is .Some(old) && !(old.is_mutable && is_mutable) {
+        fail script.bad("constant '$name' cannot change")
+    }
     if !m.constants.contains(name) {
         if m.labels.contains(name) { fail script.bad("constant '$name' is already a label") }
         for section in m.sections {
-            if (section.fixups.any { f => f.target == name }) { fail script.bad("constant '$name' must come before its use") }
+            if (section.fixups.any { f => f.target == name }) {
+                fail script.bad("constant '$name' must come before its use")
+            }
         }
     }
     let value = script.evaluate(m.substitute(s.operands[1]))?
@@ -262,7 +268,9 @@ priv fn Module.select_section(mut m: Module, s: script.Statement, line: u64) fai
         },
         ".section" => m.active = m.open_section(s)?,
         ".pushsection" => {
-            if m.selections.len() >= MAX_NESTED_SECTIONS { fail script.bad("section nesting exceeds $MAX_NESTED_SECTIONS") }
+            if m.selections.len() >= MAX_NESTED_SECTIONS {
+                fail script.bad("section nesting exceeds $MAX_NESTED_SECTIONS")
+            }
             m.selections.push(Selection { section: current, previous: m.previous, line })
             m.active = m.open_section(s)?
         },
@@ -311,7 +319,9 @@ priv fn read_flags(text: str, group: elf.Group) -> bool fails { script.Error } {
 pub fn Module.finish(mut m: Module) fails { script.Error } {
     if m.selections.try_pop() is .Some(open) { fail script.bad("missing .popsection").on_line(open.line) }
     for digit in 0..10 {
-        if m.numeric[digit].wanted_on is .Some(line) { fail script.bad("missing later numeric label ${digit}f").on_line(line) }
+        if m.numeric[digit].wanted_on is .Some(line) {
+            fail script.bad("missing later numeric label ${digit}f").on_line(line)
+        }
     }
     for i in 0..m.sections.len() {
         for d in m.sections[i].take_differences() {

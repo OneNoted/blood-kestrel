@@ -35,7 +35,9 @@ pub fn select(inputs: Vec<Input>, entry: Option<str>, keep: Vec<str>) -> Selecti
             s.include(unit)
         }
     }
-    if s.units.is_empty() { fail .Unplaceable { why: "nothing to link: give an object, or an entry that an archive defines" } }
+    if s.units.is_empty() {
+        fail .Unplaceable { why: "nothing to link: give an object, or an entry that an archive defines" }
+    }
     s
 }
 

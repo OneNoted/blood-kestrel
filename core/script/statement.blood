@@ -82,7 +82,9 @@ pub fn parse_lines(source: str) -> Vec<Line> fails { Error } {
 }
 
 pub fn unquote(text: str) -> Vec<u8> fails { Error } {
-    if text.len() < 2 || !text.starts_with("\"") || !text.ends_with("\"") { fail bad("expected a double-quoted string") }
+    if text.len() < 2 || !text.starts_with("\"") || !text.ends_with("\"") {
+        fail bad("expected a double-quoted string")
+    }
     let bytes: Vec<u8> = []
     let i: u64 = 1
     let end = text.len() - 1

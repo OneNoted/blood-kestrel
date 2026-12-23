@@ -104,7 +104,9 @@ priv fn Plan.place(mut plan: Plan) fails { Error } {
             let data = plan.block(.Data)
             let packed = if plan.block(.Rodata).size > 0 { fixed_end } else { text_end }
             let load = if data.size > 0 { elf.align_up(packed, data.align) } else { packed }
-            if load + data.size > b.flash.end() { fail .Overflow { bank: "flash", by: load + data.size - b.flash.end() } }
+            if load + data.size > b.flash.end() {
+                fail .Overflow { bank: "flash", by: load + data.size - b.flash.end() }
+            }
             plan.blocks[elf.Group.Data.index()].physical = load.to_u32()
         },
     }
@@ -150,7 +152,9 @@ priv fn Plan.bind(mut plan: Plan) fails { Error } {
         match plan.definition_index.lookup(symbol.name) {
             .None => plan.define(symbol),
             .Some(first) if symbol.binding == .Global => {
-                if plan.definitions[first].binding == .Global { fail .Duplicate { path, symbol: symbol.name.clone() } }
+                if plan.definitions[first].binding == .Global {
+                    fail .Duplicate { path, symbol: symbol.name.clone() }
+                }
                 plan.definitions[first] = symbol
             },
             .Some(_) => (),

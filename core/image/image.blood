@@ -20,7 +20,9 @@ pub fn Image.size(image: Image) -> u64 { image.ranges.fold(0) { sum, r => sum + 
 
 pub fn Image.add(mut image: Image, address: u32, data: [u8]) fails { Error } {
     if data.is_empty() { return }
-    if address.to_u64() + data.len() > std.u32.MAX_U64 + 1 { fail .Invalid { why: "payload exceeds 32-bit addresses" } }
+    if address.to_u64() + data.len() > std.u32.MAX_U64 + 1 {
+        fail .Invalid { why: "payload exceeds 32-bit addresses" }
+    }
     let count = image.ranges.len()
     if count > 0 && image.ranges[count - 1].end() == address.to_u64() {
         image.ranges[count - 1].data.push_bytes(data)

@@ -49,7 +49,9 @@ pub fn write(entries: Vec<Entry>) -> Vec<u8> fails { elf.Error } {
 
 priv fn name_field(path: str, mut long_names: Vec<u8>) -> str fails { elf.Error } {
     let name = std.path.file_name(path) ?? fail elf.Error.Unsupported { what: "archive member name '$path'" }
-    if name == "." || name == ".." || name.starts_with("__.SYMDEF") { fail .Unsupported { what: "archive member name '$name'" } }
+    if name == "." || name == ".." || name.starts_with("__.SYMDEF") {
+        fail .Unsupported { what: "archive member name '$name'" }
+    }
     let _ = elf.text(name, "archive member name")?
     if name.len() <= SHORT_NAME && !name.contains(" ") { return "$name/" }
     let field = "/${long_names.len()}"
