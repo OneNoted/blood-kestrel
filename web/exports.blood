@@ -1,0 +1,29 @@
+namespace kestrel.web
+
+@export("kestrel_assemble")
+pub fn kestrel_assemble(source: [u8], mut out: [u8]) -> u32 { hand_over(answer(try assemble(source)), mut out) }
+
+@export("kestrel_run")
+pub fn kestrel_run(source: [u8], serial: [u8], ticks: u32, mut out: [u8]) -> u32 {
+    hand_over(answer(try run(source, serial, ticks)), mut out)
+}
+
+@export("kestrel_debug")
+pub fn kestrel_debug(source: [u8], commands: [u8], mut out: [u8]) -> u32 {
+    hand_over(answer(try converse(source, commands)), mut out)
+}
+
+@export("kestrel_bench")
+pub fn kestrel_bench(source: [u8], plan: [u8], mut out: [u8]) -> u32 { hand_over(answer(try rehearse(source, plan)), mut out) }
+
+priv fn answer<T: std.Json>(result: Result<T, Problem>) -> str {
+    match result {
+        .Ok(value) => "{\"ok\":${std.json.encode(value)}}",
+        .Err(problem) => "{\"error\":${std.json.encode(problem)}}",
+    }
+}
+
+priv fn hand_over(answer: str, mut out: [u8]) -> u32 {
+    if answer.len() <= out.len() { let _ = std.slice.copy_from(mut out, answer) }
+    answer.len().to_u32()
+}

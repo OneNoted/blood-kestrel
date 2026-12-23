@@ -1,0 +1,50 @@
+namespace kestrel.web
+
+priv const LOOP: str = ".globl _start\n_start: li a0,3\nloop: addi a0,a0,-1\nbnez a0,loop\nli t0,0x10000000\nli t1,72\nsb t1,0(t0)\nebreak"
+
+test "a program comes back with its addresses, words and source lines" {
+    let p = assemble(LOOP)?
+    assert p.entry == 0x80000000 && p.rows.len() == 7 && p.bytes == 28 && p.map.contains("global _start")
+    assert p.rows[0].text == "addi x10, x0, 3" && p.rows[0].line == .Some(2) && p.rows[0].label == .Some("_start")
+    assert p.rows[1].label == .Some("loop") && p.rows[2].text == "bne x10, x0, -4"
+}
+
+test "any number of ticks can be asked for again" {
+    let early = run(LOOP, b"", 3)?
+    assert early.stop == "step" && early.ticks == 3 && early.registers[10] == 2 && early.line == .Some(4)
+    let done = run(LOOP, b"", std.u32.MAX)?
+    assert done.stop == "ebreak" && done.serial == [72] && done.registers[10] == 0
+    let endless = run(".globl _start\n_start: j _start", b"", std.u32.MAX)?
+    assert endless.stop == "step" && endless.ticks == MAX_TICKS
+}
+
+test "problems carry the line of the source" {
+    for (source, line) in [
+        ("nop\nadd x1", Option.Some(2u64)), (".globl _start\n_start: nop\ncall nowhere", .Some(3)), ("nop", .None), ("", .None),
+    ] {
+        let found = try { run(source, b"", 1)?; Option<u64>.Some(0) } catch { Problem { line, .. } => line }
+        assert found == line
+    }
+}
+
+test "a conversation goes on after a refusal" {
+    let s = converse(LOOP, "break loop\ncontinue\n\nnonsense\nregs a0")?
+    assert s.replies.len() == 4 && s.replies[2].is_refused && s.replies[3].answer == "a0=0x00000003" && s.state.stop == "breakpoint"
+}
+
+test "a bench plan gives a waveform" {
+    let t = rehearse(LOOP, "limit 40\nstop ebreak\ndrive 1,1,1\nuart \"H\"")?
+    assert t.summary.starts_with("ebreak ticks=11") && t.vcd.contains("$$dumpvars") && t.state.pins == 1
+    let line = try { rehearse(LOOP, "limit 40\nstop limit\ncheck 1,1,1")?; Option<u64>.None } catch { Problem { line, .. } => line }
+    assert line == .Some(3)
+}
+
+test "answers are JSON and only written when they fit" {
+    let whole: Vec<u8> = Vec.zeroed_u8(4096)
+    let size = hand_over(answer(try run(LOOP, b"", 1)), mut whole)
+    let text = std.text.from_utf8_slice(whole.view_of()[..size.to_u64()])?
+    assert text.starts_with("{\"ok\":{\"stop\":\"step\"")
+    let small: [u8; 4] = [7; 4]
+    assert hand_over(text, mut small) == size && small == [7, 7, 7, 7]
+    assert answer(try run("add", b"", 1)).starts_with("{\"error\":{\"line\":1,")
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "kestrel.web"
+    caps: []
+    deps: [Dep { name: "kestrel.core" }]
+    ffi: Ffi { symbols: ["kestrel_*"] }
+}
