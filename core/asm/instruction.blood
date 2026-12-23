@@ -1,0 +1,178 @@
+namespace asm
+
+priv const ALIASES: [(str, u64, str); 38] = [
+    ("nop", 0, "addi zero, zero, 0"), ("ret", 0, "jalr zero, 0(ra)"),
+    ("j", 1, "jal zero, {0}"), ("jal", 1, "jal ra, {0}"),
+    ("jr", 1, "jalr zero, 0({0})"), ("jalr", 1, "jalr ra, 0({0})"), ("jalr", 3, "jalr {0}, {2}({1})"),
+    ("mv", 2, "addi {0}, {1}, 0"), ("not", 2, "xori {0}, {1}, -1"), ("neg", 2, "sub {0}, zero, {1}"),
+    ("seqz", 2, "sltiu {0}, {1}, 1"), ("snez", 2, "sltu {0}, zero, {1}"),
+    ("sltz", 2, "slt {0}, {1}, zero"), ("sgtz", 2, "slt {0}, zero, {1}"),
+    ("beqz", 2, "beq {0}, zero, {1}"), ("bnez", 2, "bne {0}, zero, {1}"), ("bltz", 2, "blt {0}, zero, {1}"),
+    ("bgez", 2, "bge {0}, zero, {1}"), ("blez", 2, "bge zero, {0}, {1}"), ("bgtz", 2, "blt zero, {0}, {1}"),
+    ("bgt", 3, "blt {1}, {0}, {2}"), ("ble", 3, "bge {1}, {0}, {2}"),
+    ("bgtu", 3, "bltu {1}, {0}, {2}"), ("bleu", 3, "bgeu {1}, {0}, {2}"),
+    ("fence", 0, "fence iorw, iorw"), ("csrr", 2, "csrrs {0}, {1}, zero"),
+    ("csrw", 2, "csrrw zero, {0}, {1}"), ("csrs", 2, "csrrs zero, {0}, {1}"), ("csrc", 2, "csrrc zero, {0}, {1}"),
+    ("csrwi", 2, "csrrwi zero, {0}, {1}"), ("csrsi", 2, "csrrsi zero, {0}, {1}"), ("csrci", 2, "csrrci zero, {0}, {1}"),
+    ("rdcycle", 1, "csrrs {0}, cycle, zero"), ("rdcycleh", 1, "csrrs {0}, cycleh, zero"),
+    ("rdtime", 1, "csrrs {0}, time, zero"), ("rdtimeh", 1, "csrrs {0}, timeh, zero"),
+    ("rdinstret", 1, "csrrs {0}, instret, zero"), ("rdinstreth", 1, "csrrs {0}, instreth, zero"),
+]
+
+priv struct Address {
+    base: rv.Reg
+    offset: i64
+}
+
+pub fn encode(text: str) -> u32 fails { script.Error } {
+    let s = script.Statement.parse(text)?
+    if s.name.starts_with("c.") { return compact(s)?.encode().to_u32() }
+    let scratch = Section.new(.Text, ".text")
+    let base = unalias(s)?
+    scratch.lower_modifier(mut base)?
+    if !scratch.fixups.is_empty() { fail script.bad("a symbol needs a module to live in") }
+    instruction(base)?.encode()
+}
+
+priv fn unalias(s: script.Statement) -> script.Statement fails { script.Error } {
+    for (name, count, meaning) in ALIASES {
+        if name != s.name || count != s.operands.len() { continue }
+        let base = script.Statement.parse(meaning)?
+        for operand in mut base.operands {
+            for i in 0..count { operand = operand.replace("{$i}", s.operands[i]) }
+        }
+        return base
+    }
+    s.clone()
+}
+
+priv fn register(text: str) -> rv.Reg fails { script.Error } {
+    rv.Reg.named(text) ?? fail script.bad("unknown register '$text'")
+}
+
+priv fn number(text: str, range: rv.Range) -> i32 fails { script.Error } {
+    script.fit(range, script.evaluate(text)?)?.to_i32()
+}
+
+priv fn csr(text: str) -> u32 fails { script.Error } {
+    if rv.csr_named(text) is .Some(csr) { return csr }
+    if script.is_name_start(text.byte(0)) { fail script.bad("unknown CSR '$text'") }
+    number(text, rv.Range { low: 0, high: 4095 })?.to_u32()
+}
+
+priv fn address(text: str) -> Address fails { script.Error } {
+    let open = text.rfind("(") ?? fail script.bad("expected offset(base), got '$text'")
+    if !text.ends_with(")") { fail script.bad("expected offset(base), got '$text'") }
+    let offset = text[..open].trim()
+    Address {
+        base: register(text[open + 1..text.len() - 1].trim())?
+        offset: if offset == "" { 0 } else { script.evaluate(offset)? }
+    }
+}
+
+priv fn short_address(text: str) -> (rv.Reg, i32) fails { script.Error } {
+    let to = address(text)?
+    (to.base, script.fit(rv.IMMEDIATE_RANGE, to.offset)?.to_i32())
+}
+
+priv fn instruction(s: script.Statement) -> rv.Instruction fails { script.Error } {
+    let a = s.operands
+    if rv.named(rv.PLAIN, s.name) is .Some(i) {
+        s.expect(0)?
+        return i
+    }
+    if rv.named(rv.ALU, s.name) is .Some(op) {
+        s.expect(3)?
+        return .Register { op, rd: register(a[0])?, a: register(a[1])?, b: register(a[2])? }
+    }
+    if rv.named(rv.IMMEDIATES, s.name) is .Some(op) {
+        s.expect(3)?
+        let range = if op.is_shift() { rv.SHIFT_RANGE } else { rv.IMMEDIATE_RANGE }
+        return .Immediate { op, rd: register(a[0])?, a: register(a[1])?, value: number(a[2], range)? }
+    }
+    if rv.named(rv.CONDITIONS, s.name) is .Some(when) {
+        s.expect(3)?
+        return .Branch { when, a: register(a[0])?, b: register(a[1])?, offset: number(a[2], rv.BRANCH_RANGE)? }
+    }
+    if rv.named(rv.LOADS, s.name) is .Some(kind) {
+        s.expect(2)?
+        let (base, offset) = short_address(a[1])?
+        return .Load { kind, rd: register(a[0])?, base, offset }
+    }
+    if rv.named(rv.STORES, s.name) is .Some(width) {
+        s.expect(2)?
+        let (base, offset) = short_address(a[1])?
+        return .Store { width, source: register(a[0])?, base, offset }
+    }
+    if rv.named(rv.CSR_OPS, s.name) is .Some(op) {
+        s.expect(3)?
+        return .Csr { op, rd: register(a[0])?, csr: csr(a[1])?, source: .Register(register(a[2])?) }
+    }
+    if rv.named(rv.CSR_IMMEDIATES, s.name) is .Some(op) {
+        s.expect(3)?
+        return .Csr { op, rd: register(a[0])?, csr: csr(a[1])?, source: .Immediate(number(a[2], rv.SHIFT_RANGE)?.to_u32()) }
+    }
+    match s.name {
+        "lui" | "auipc" => {
+            s.expect(2)?
+            let rd = register(a[0])?
+            let value = number(a[1], rv.UPPER_RANGE)?.to_u32()
+            if s.name == "lui" { .Lui { rd, value } } else { .Auipc { rd, value } }
+        },
+        "jal" => {
+            s.expect(2)?
+            .Jal { rd: register(a[0])?, offset: number(a[1], rv.JUMP_RANGE)? }
+        },
+        "jalr" => {
+            s.expect(2)?
+            let (base, offset) = short_address(a[1])?
+            .Jalr { rd: register(a[0])?, base, offset }
+        },
+        "fence" => {
+            s.expect(2)?
+            .Fence { before: fence_set(a[0])?, after: fence_set(a[1])? }
+        },
+        _ => atomic(s)?,
+    }
+}
+
+priv fn fence_set(text: str) -> u32 fails { script.Error } {
+    rv.fence_bits(text) ?? fail script.bad("expected an ordered subset of iorw, got '$text'")
+}
+
+priv fn atomic(s: script.Statement) -> rv.Instruction fails { script.Error } {
+    let parts = s.name.split(".")
+    if parts.len() < 2 || parts.len() > 3 { fail unknown(s) }
+    let .Some(width) = rv.named(rv.WIDTHS, parts[1]) else { fail unknown(s) }
+    let suffix = if parts.len() == 3 { ".${parts[2]}" } else { "" }
+    let .Some(order) = rv.named(rv.ORDERS, suffix) else { fail unknown(s) }
+    if parts[0] == "lr" && width == .Word {
+        s.expect(2)?
+        return .LoadReserved { order, rd: register(s.operands[0])?, address: plain_address(s)? }
+    }
+    if parts[0] == "sc" && width == .Word {
+        s.expect(3)?
+        let rd = register(s.operands[0])?
+        return .StoreConditional { order, rd, source: register(s.operands[1])?, address: plain_address(s)? }
+    }
+    let .Some(op) = rv.named(rv.ATOMICS, parts[0]) else { fail unknown(s) }
+    if width == .Double && op != .CompareSwap { fail unknown(s) }
+    s.expect(3)?
+    let rd = register(s.operands[0])?
+    let source = register(s.operands[1])?
+    if !op.accepts(width, rd, source) { fail script.bad("${s.name} needs even register pairs") }
+    .Atomic { op, width, order, rd, source, address: plain_address(s)? }
+}
+
+priv fn plain_address(s: script.Statement) -> rv.Reg fails { script.Error } {
+    let to = address(s.last())?
+    if to.offset != 0 { fail script.bad("an atomic address takes no offset") }
+    to.base
+}
+
+priv fn unknown(s: script.Statement) -> script.Error {
+    for (name, count, _) in ALIASES {
+        if name == s.name { return script.bad("${s.name} expects $count operands, got ${s.operands.len()}") }
+    }
+    script.bad("unknown instruction '${s.name}'")
+}

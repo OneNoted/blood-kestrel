@@ -1,0 +1,106 @@
+namespace asm
+
+pub const MAX_ALIGN: u32 = 65_536
+
+pub fn Section.data_directive(mut s: Section, statement: script.Statement, line: u64, compact: bool) fails { script.Error } {
+    let a = statement.operands
+    match statement.name {
+        ".org" => {
+            let to = size(a, 1, 2, statement)?.to_u64()
+            if to < s.data.len() { fail script.bad(".org cannot move backwards") }
+            s.fill(to - s.data.len(), fill_byte(a)?)?
+        },
+        ".zero" | ".space" => s.fill(size(a, 1, 2, statement)?.to_u64(), fill_byte(a)?)?,
+        ".fill" => s.repeat(statement)?,
+        ".align" | ".p2align" | ".balign" => s.align_to(statement, compact)?,
+        ".ascii" | ".asciz" | ".string" => {
+            if a.is_empty() { fail script.bad("expected a string") }
+            for operand in a {
+                let text = script.unquote(operand)?
+                s.check_room(text.len() + 1)?
+                s.data.push_bytes(text)
+                if statement.name != ".ascii" { s.data.push(0) }
+            }
+        },
+        ".byte" => s.values(a, 1, line)?,
+        ".half" | ".2byte" | ".short" => s.values(a, 2, line)?,
+        ".word" | ".4byte" | ".long" => s.values(a, 4, line)?,
+        _ => fail script.bad("unknown directive '${statement.name}'"),
+    }
+}
+
+priv fn size(operands: Vec<str>, low: u64, high: u64, statement: script.Statement) -> u32 fails { script.Error } {
+    statement.expect_between(low, high)?
+    absolute(operands[0])?
+}
+
+pub fn absolute(text: str) -> u32 fails { script.Error } {
+    script.fit(rv.Range { low: 0, high: std.u32.MAX_U64.to_i64() }, script.evaluate(text)?)?.to_u32()
+}
+
+priv fn fill_byte(operands: Vec<str>) -> u8 fails { script.Error } {
+    if operands.len() < 2 { return 0 }
+    script.fit(rv.Range { low: 0, high: 255 }, script.evaluate(operands[1])?)?.to_u8()
+}
+
+priv fn Section.values(mut s: Section, operands: Vec<str>, width: u32, line: u64) fails { script.Error } {
+    if operands.is_empty() { fail script.bad("missing data values") }
+    for operand in operands {
+        s.check_room(width.to_u64())?
+        let is_symbolic = script.is_name_start(operand.byte(0))
+        if is_symbolic && s.defer_difference(operand, width, line)? { continue }
+        if is_symbolic && width == 4 { s.refer(operand, .Word)? }
+        let value = if is_symbolic && width == 4 { 0 } else { script.fit(rv.Range.data(width), script.evaluate(operand)?)? }
+        s.push_low_bytes(value.to_u32(), width)
+    }
+}
+
+priv fn Section.repeat(mut s: Section, statement: script.Statement) fails { script.Error } {
+    let a = statement.operands
+    statement.expect_between(1, 3)?
+    let count = absolute(a[0])?.to_u64()
+    let width = if a.len() > 1 { script.fit(rv.Range { low: 1, high: 4 }, script.evaluate(a[1])?)?.to_u32() } else { 1 }
+    let value = if a.len() > 2 { script.fit(rv.Range.data(width), script.evaluate(a[2])?)? } else { 0 }
+    s.check_room(count * width.to_u64())?
+    for _ in 0..count { s.push_low_bytes(value.to_u32(), width) }
+}
+
+priv fn Section.align_to(mut s: Section, statement: script.Statement, compact: bool) fails { script.Error } {
+    let a = statement.operands
+    let amount = size(a, 1, 2, statement)?
+    if statement.name != ".balign" {
+        if amount > 16 { fail script.bad("alignment exponent exceeds 16") }
+        amount = 1 << amount
+    }
+    if !elf.is_power(amount.to_u64()) || amount > MAX_ALIGN { fail script.bad("alignment must be a power of two up to $MAX_ALIGN") }
+    let align = amount.to_u64()
+    let padding = elf.align_up(s.data.len(), align) - s.data.len()
+    s.align = std.num.max(s.align, align)
+    s.check_room(padding)?
+    let can_execute = s.group == .Text && (padding % 4 == 0 || (compact && padding % 2 == 0))
+    if a.len() == 2 || !can_execute { return s.fill(padding, fill_byte(a)?)? }
+    push_nops(mut s.data, padding)
+}
+
+pub fn push_nops(mut data: Vec<u8>, size: u64) {
+    if size % 4 != 0 { data.push_u16_le(rv.Compact.Nop.encode()) }
+    for _ in 0..size / 4 { data.push_u32_le(rv.Compact.Nop.expand().encode()) }
+}
+
+priv fn Section.defer_difference(mut s: Section, text: str, width: u32, line: u64) -> bool fails { script.Error } {
+    let minus = text.find("-") ?? return false
+    let right = text[minus + 1..].trim()
+    if right == "" || !script.is_name_start(right.byte(0)) { return false }
+    if s.group == .Bss { fail script.bad("label difference in .bss") }
+    let left = text[..minus].trim()
+    if left != "." { script.check_name(left)? }
+    let end = right.skip_bytes(0, script.is_name_byte)
+    let extra = right[end..].trim()
+    if extra != "" && !extra.starts_with("+") && !extra.starts_with("-") {
+        fail script.bad("expected a signed number after the label difference")
+    }
+    let addend = if extra == "" { 0 } else { script.evaluate(extra)? }
+    s.differences.push(Difference { left, right: right[..end].clone(), addend, line, offset: s.data.len(), width })
+    s.push_low_bytes(0, width)
+    true
+}

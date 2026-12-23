@@ -1,0 +1,96 @@
+namespace asm
+
+pub fn Module.object(m: Module, debug_path: Option<str>) -> Vec<u8> {
+    let w = elf.Writer { kind: .Object, compact: m.extensions.compact }
+    for s in m.sections { w.sections.push(s.to_elf()) }
+    let symbols = m.object_symbols(debug_path.is_some())
+    let index = Map.new<str, u64>()
+    for i in 0..symbols.len() { index.insert(symbols[i].name.clone(), i) }
+    let table = w.sections.len() + 1
+    w.add_symbols(symbols)
+    for i in 0..m.sections.len() {
+        let s = m.sections[i]
+        if s.fixups.is_empty() { continue }
+        let data: Vec<u8> = []
+        for f in s.fixups { push_relocation(mut data, f.offset, f.kind, index.lookup(f.target) ?? 0, f.addend) }
+        w.sections.push(relocation_section(s.name, table, i + 1, data))
+    }
+    if debug_path is .Some(path) { m.add_lines(mut w, path, table) }
+    w.sections.push(elf.attributes_section(m.extensions))
+    w.finish()
+}
+
+priv fn Section.to_elf(s: Section) -> elf.NewSection {
+    let retain = if s.retain { elf.RETAIN } else { 0 }
+    let section = elf.NewSection {
+        name: s.name.clone(), kind: s.group.kind(), flags: s.group.flags() | retain, align: s.align, reserve: s.data.len()
+    }
+    if s.group != .Bss { section.data = s.data.clone() }
+    section
+}
+
+priv fn relocation_section(name: str, symbols: u64, target: u64, move data: Vec<u8>) -> elf.NewSection {
+    elf.NewSection {
+        name: ".rela$name", kind: .Rela, flags: elf.LINK_INFO, align: 4
+        link: symbols, info: target, entry_size: elf.RELOCATION_SIZE, data
+    }
+}
+
+priv fn push_relocation(mut data: Vec<u8>, offset: u64, kind: elf.RelocationKind, symbol: u64, addend: i32) {
+    data.push_u32_le(offset.to_u32())
+    data.push_u32_le((symbol.to_u32() << 8) | kind.number())
+    data.push_u32_le(addend.to_u32())
+}
+
+priv fn Module.object_symbols(m: Module, with_sections: bool) -> Vec<elf.Symbol> {
+    let all = m.symbols.clone()
+    let index = Map.new<str, u64>()
+    for i in 0..all.len() { index.insert(all[i].name.clone(), i) }
+    for i in 0..m.sections.len() {
+        for label in m.sections[i].labels {
+            let at = index.lookup(label.name) ?? all.len()
+            if at == all.len() {
+                index.insert(label.name.clone(), at)
+                all.push(elf.Symbol { name: label.name.clone() })
+            }
+            all[at].value = label.offset.to_u32()
+            all[at].place = .Section(i + 1)
+        }
+    }
+    for section in m.sections {
+        for f in section.fixups {
+            if index.contains(f.target) { continue }
+            index.insert(f.target.clone(), all.len())
+            all.push(elf.Symbol { name: f.target.clone(), binding: .Global })
+        }
+    }
+    let ordered: Vec<elf.Symbol> = [elf.Symbol { name: "" }]
+    for i in 0..m.sections.len() {
+        if with_sections && !m.sections[i].rows.is_empty() { ordered.push(elf.Symbol { name: "", kind: .Section, place: .Section(i + 1) }) }
+    }
+    for binding in [elf.Binding.Local, .Global, .Weak] {
+        for s in all {
+            if s.binding == binding { ordered.push(s.clone()) }
+        }
+    }
+    ordered
+}
+
+priv fn Module.add_lines(m: Module, mut w: elf.Writer, path: str, symbols: u64) {
+    let lines: Vec<u8> = []
+    let relocations: Vec<u8> = []
+    let section_symbol: u64 = 0
+    for s in m.sections {
+        if s.rows.is_empty() { continue }
+        section_symbol += 1
+        let map = dwarf.SourceMap { paths: [path.clone()], rows: s.rows.clone() }
+        for at in map.write(mut lines) {
+            push_relocation(mut relocations, at, .Word, section_symbol, std.bytes.load_u32_le(lines, at).to_i32())
+            lines.put_u32_le(at, 0)
+        }
+    }
+    if lines.is_empty() { return }
+    let target = w.sections.len() + 1
+    w.sections.push(elf.NewSection { name: ".debug_line", data: lines })
+    w.sections.push(relocation_section(".debug_line", symbols, target, relocations))
+}

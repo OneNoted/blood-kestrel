@@ -1,0 +1,334 @@
+namespace asm
+
+priv const MAX_SECTIONS: u64 = 1024
+priv const MAX_NESTED_SECTIONS: u64 = 64
+priv const NUMERIC_PREFIX: str = ".Lk_num_"
+
+@derive(Copy)
+priv struct Position {
+    section: u64
+    offset: u64
+    line: u64 = 0
+}
+
+@derive(Copy)
+priv struct Constant {
+    value: i64
+    is_mutable: bool
+}
+
+@derive(Copy)
+priv struct Selection {
+    section: u64
+    previous: Option<u64>
+    line: u64
+}
+
+@derive(Copy)
+priv struct NumericLabel {
+    defined: u64 = 0
+    wanted_on: Option<u64> = .None
+}
+
+pub struct Module {
+    pub sections: Vec<Section>
+    pub extensions: rv.Extensions = rv.Extensions {}
+    pub symbols: Vec<elf.Symbol> = []
+    priv symbol_index: Map<str, u64> = Map.new()
+    priv labels: Map<str, Position> = Map.new()
+    priv constants: Map<str, Constant> = Map.new()
+    priv numeric: [NumericLabel; 10] = [NumericLabel {}; 10]
+    priv active: u64 = 0
+    priv previous: Option<u64> = .None
+    priv selections: Vec<Selection> = []
+}
+
+pub fn Module.new() -> Module { Module { sections: [Section.new(g, g.name()) for g in elf.GROUPS] } }
+
+pub fn Module.is_defined(m: Module, name: str) -> bool fails { script.Error } {
+    script.check_name(name)?
+    m.constants.contains(name) || m.labels.contains(name)
+}
+
+pub fn Module.assemble(mut m: Module, text: str, line: u64) fails { script.Error } {
+    let rest = script.strip_comment(text)
+    loop {
+        let colon = script.find_unquoted(rest, ':')
+        if colon == rest.len() { break }
+        m.label(rest[..colon].trim(), line)?
+        rest = rest[colon + 1..].trim()
+    }
+    if rest == "" { return }
+    let s = script.Statement.parse(rest)?
+    for operand in mut s.operands { operand = m.resolve_numeric(operand, line)? }
+    match s.name {
+        ".equ" | ".equiv" | ".set" => m.define_constant(s)?,
+        ".text" | ".rodata" | ".data" | ".bss" | ".section" | ".pushsection" | ".popsection" | ".previous" => {
+            m.select_section(s, line)?
+        },
+        ".option" => {
+            s.expect(1)?
+            if s.operands[0] != "rvc" { fail script.bad("expected .option rvc") }
+            m.extensions.compact = true
+        },
+        ".type" | ".size" => m.describe_symbol(s)?,
+        ".weak" | ".global" | ".globl" | ".extern" => {
+            s.expect_between(1, std.u64.MAX)?
+            for name in s.operands {
+                let i = m.declare(name)?
+                if s.name == ".weak" { m.symbols[i].binding = .Weak }
+                else if m.symbols[i].binding != .Weak { m.symbols[i].binding = .Global }
+            }
+        },
+        _ => {
+            for operand in mut s.operands { operand = m.substitute(operand) }
+            if s.name.starts_with(".") { m.assemble_data(s, line)? }
+            else { m.sections[m.active].assemble_code(mut m.extensions, move s, line)? }
+        },
+    }
+}
+
+priv fn Module.assemble_data(mut m: Module, s: script.Statement, line: u64) fails { script.Error } {
+    let compact = m.extensions.compact
+    let start = m.sections[m.active].data.len()
+    let fixups = m.sections[m.active].fixups.len()
+    m.sections[m.active].data_directive(s, line, compact)?
+    let home = m.sections[m.active]
+    if home.group != .Bss { return }
+    if home.fixups.len() != fixups || (home.data.view_of()[start..].any { b => b != 0 }) {
+        fail script.bad(".bss holds only zeros")
+    }
+}
+
+priv fn Section.assemble_code(
+    mut section: Section, mut extensions: rv.Extensions, move s: script.Statement, line: u64,
+) fails { script.Error } {
+    if section.group != .Text { fail script.bad("instructions belong in .text") }
+    let start = section.data.len()
+    let is_compact = s.name.starts_with("c.")
+    if start % 2 != 0 || (!is_compact && !extensions.compact && start % 4 != 0) { fail script.bad("unaligned instruction") }
+    match s.name {
+        "la" | "lla" | "call" | "tail" => section.emit_address_pair(s)?,
+        "li" => section.emit_constant(s)?,
+        _ if is_compact => {
+            section.lower_target(mut s)?
+            section.data.push_u16_le(compact(s)?.encode())
+            extensions.compact = true
+        },
+        _ => {
+            let base = unalias(s)?
+            section.lower_modifier(mut base)?
+            section.lower_target(mut base)?
+            let i = instruction(base)?
+            extensions.observe(i)
+            section.data.push_u32_le(i.encode())
+        },
+    }
+    section.check_room(0)?
+    let at = dwarf.Location { file: 0, line: line.to_u32() }
+    section.rows.push(dwarf.Row { start: start.to_u32(), end: section.data.len().to_u32(), at })
+}
+
+priv fn Module.label(mut m: Module, name: str, line: u64) fails { script.Error } {
+    if name.starts_with(NUMERIC_PREFIX) { fail script.bad("'$name' uses a reserved prefix") }
+    let full = name.clone()
+    if name.len() == 1 && std.text.is_ascii_digit(name.byte(0)) {
+        let digit = (name.byte(0) - '0').to_u64()
+        m.numeric[digit] = NumericLabel { defined: m.numeric[digit].defined + 1 }
+        full = "$NUMERIC_PREFIX${digit}_${m.numeric[digit].defined}"
+    }
+    script.check_name(full)?
+    if m.constants.contains(full) { fail script.bad("label '$full' is already a constant") }
+    if m.labels.get_view(full) is .Some(first) {
+        fail script.bad("duplicate label '$full', first defined on line ${first.line}")
+    }
+    let offset = m.sections[m.active].data.len()
+    m.labels.insert(full.clone(), Position { section: m.active, offset, line })
+    m.sections[m.active].labels.push(Label { name: full, offset })
+}
+
+priv fn Module.resolve_numeric(mut m: Module, text: str, line: u64) -> str fails { script.Error } {
+    if text.starts_with("\"") || (!text.contains("b") && !text.contains("f")) { return text.clone() }
+    replace_words(text) { word =>
+        let is_reference = word.len() == 2 && std.text.is_ascii_digit(word.byte(0)) && word.byte(1) is 'b' | 'f'
+        if !is_reference { return .None }
+        let digit = (word.byte(0) - '0').to_u64()
+        let label = m.numeric[digit]
+        if word.byte(1) == 'b' {
+            if label.defined == 0 { fail script.bad("missing earlier numeric label $word") }
+            return .Some("$NUMERIC_PREFIX${digit}_${label.defined}")
+        }
+        if label.wanted_on is .None { m.numeric[digit].wanted_on = .Some(line) }
+        .Some("$NUMERIC_PREFIX${digit}_${label.defined + 1}")
+    }?
+}
+
+priv fn replace_words(text: str, meaning: str -> Option<str> fails E) -> str fails E {
+    let out = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let end = text.skip_bytes(at, script.is_name_byte)
+        if end == at {
+            end = text.skip_bytes(at, { c => !script.is_name_byte(c) })
+            out.push(text[at..end])
+        } else {
+            let word = text[at..end].clone()
+            out.push(meaning(word)? ?? word)
+        }
+        at = end
+    }
+    out
+}
+
+pub fn Module.substitute(m: Module, text: str) -> str {
+    if m.constants.is_empty() || text.starts_with("\"") { return text.clone() }
+    let is_modifier = text.starts_with("%")
+    let (head, rest) = if is_modifier {
+        let open = text.skip_bytes(0, { c => c != '(' })
+        (text[..open].clone(), text[open..].clone())
+    } else { ("", text.clone()) }
+    let body = replace_words(rest) { word => m.constants.lookup(word).map { move c => "${c.value}" } }
+    "$head$body"
+}
+
+priv fn Module.define_constant(mut m: Module, s: script.Statement) fails { script.Error } {
+    s.expect(2)?
+    let name = s.operands[0]
+    script.check_name(name)?
+    if rv.Reg.named(name) is .Some(_) { fail script.bad("constant '$name' is the name of a register") }
+    let is_mutable = s.name == ".set"
+    if m.constants.lookup(name) is .Some(old) && !(old.is_mutable && is_mutable) { fail script.bad("constant '$name' cannot change") }
+    if !m.constants.contains(name) {
+        if m.labels.contains(name) { fail script.bad("constant '$name' is already a label") }
+        for section in m.sections {
+            if (section.fixups.any { f => f.target == name }) { fail script.bad("constant '$name' must come before its use") }
+        }
+    }
+    let value = script.evaluate(m.substitute(s.operands[1]))?
+    m.constants.insert(name.clone(), Constant { value, is_mutable })
+    let i = m.declare(name)?
+    m.symbols[i].place = .Absolute
+    m.symbols[i].value = value.to_u32()
+}
+
+priv fn Module.declare(mut m: Module, name: str) -> u64 fails { script.Error } {
+    script.check_name(name)?
+    if m.symbol_index.lookup(name) is .Some(i) { return i }
+    let i = m.symbols.len()
+    m.symbols.push(elf.Symbol { name: name.clone() })
+    m.symbol_index.insert(name.clone(), i)
+    i
+}
+
+priv fn Module.describe_symbol(mut m: Module, s: script.Statement) fails { script.Error } {
+    s.expect(2)?
+    let i = m.declare(s.operands[0])?
+    let value = m.substitute(s.operands[1])
+    if s.name == ".size" {
+        m.symbols[i].size = m.symbol_size(value)?
+        return
+    }
+    m.symbols[i].kind = match value {
+        "@function" | "%function" => .Function,
+        "@object" | "%object" => .Object,
+        _ => fail script.bad("expected @function or @object"),
+    }
+}
+
+priv fn Module.symbol_size(m: Module, expression: str) -> u32 fails { script.Error } {
+    let text = expression.replace(" ", "").replace("\t", "")
+    if !text.starts_with(".-") { return absolute(expression)? }
+    let name = text[2..].clone()
+    let section = m.sections[m.active]
+    match m.labels.lookup(name) {
+        .Some(at) if at.section == m.active => (section.data.len() - at.offset).to_u32(),
+        _ => fail script.bad("expected an earlier label of ${section.name}, got '$name'"),
+    }
+}
+
+priv fn Module.select_section(mut m: Module, s: script.Statement, line: u64) fails { script.Error } {
+    let current = m.active
+    match s.name {
+        ".popsection" => {
+            s.expect(0)?
+            let saved = m.selections.try_pop() ?? fail script.bad("unmatched .popsection")
+            m.active = saved.section
+            m.previous = saved.previous
+            return
+        },
+        ".previous" => {
+            s.expect(0)?
+            m.active = m.previous ?? fail script.bad("no previous section")
+        },
+        ".section" => m.active = m.open_section(s)?,
+        ".pushsection" => {
+            if m.selections.len() >= MAX_NESTED_SECTIONS { fail script.bad("section nesting exceeds $MAX_NESTED_SECTIONS") }
+            m.selections.push(Selection { section: current, previous: m.previous, line })
+            m.active = m.open_section(s)?
+        },
+        _ => {
+            s.expect(0)?
+            m.active = m.open_section(script.Statement { name: ".section", operands: [s.name.clone()] })?
+        },
+    }
+    if m.active != current { m.previous = .Some(current) }
+}
+
+priv fn Module.open_section(mut m: Module, s: script.Statement) -> u64 fails { script.Error } {
+    s.expect_between(1, 3)?
+    let name = s.operands[0]
+    script.check_name(name)?
+    let group = elf.Group.for_section(name) ?? fail script.bad("unsupported section '$name'")
+    let retain = s.operands.len() > 1 && read_flags(s.operands[1], group)?
+    let kind = if group == .Bss { "@nobits" } else { "@progbits" }
+    if s.operands.len() > 2 && s.operands[2] != kind { fail script.bad("section '$name' is $kind") }
+    let found = m.sections.find_index { section => section.name == name }
+    let index = found ?? m.sections.len()
+    if found is .None {
+        if index >= MAX_SECTIONS { fail script.bad("more than $MAX_SECTIONS sections") }
+        m.sections.push(Section.new(group, name))
+    }
+    if retain { m.sections[index].retain = true }
+    index
+}
+
+priv fn read_flags(text: str, group: elf.Group) -> bool fails { script.Error } {
+    let flags: u32 = 0
+    let retain = false
+    for c in script.unquote(text)? {
+        match c {
+            'a' => flags |= elf.ALLOCATE,
+            'w' => flags |= elf.WRITE,
+            'x' => flags |= elf.EXECUTE,
+            'R' => retain = true,
+            _ => fail script.bad("unsupported section flag"),
+        }
+    }
+    if flags != group.flags() { fail script.bad("these flags do not go with ${group.name()}") }
+    retain
+}
+
+pub fn Module.finish(mut m: Module) fails { script.Error } {
+    if m.selections.try_pop() is .Some(open) { fail script.bad("missing .popsection").on_line(open.line) }
+    for digit in 0..10 {
+        if m.numeric[digit].wanted_on is .Some(line) { fail script.bad("missing later numeric label ${digit}f").on_line(line) }
+    }
+    for i in 0..m.sections.len() {
+        for d in m.sections[i].take_differences() {
+            let value = m.difference(i, d) catch { e => fail e.on_line(d.line) }
+            m.sections[i].set_low_bytes(d.offset, value, d.width)
+        }
+    }
+}
+
+priv fn Module.difference(m: Module, section: u64, d: Difference) -> u32 fails { script.Error } {
+    let left = m.locate(d.left, section, d.offset)?
+    let right = m.locate(d.right, section, d.offset)?
+    if left.section != right.section { fail script.bad("'${d.left}' and '${d.right}' are in different sections") }
+    script.fit(rv.Range.data(d.width), left.offset.to_i64() - right.offset.to_i64() + d.addend)?.to_u32()
+}
+
+priv fn Module.locate(m: Module, name: str, section: u64, offset: u64) -> Position fails { script.Error } {
+    if name == "." { return Position { section, offset } }
+    m.labels.lookup(name) ?? fail script.bad("undefined label '$name' in a difference")
+}

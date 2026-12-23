@@ -1,0 +1,81 @@
+namespace asm
+
+priv const WORD_OFFSET: rv.Range = rv.Range { low: 0, high: 124, step: 4 }
+priv const STACK_OFFSET: rv.Range = rv.Range { low: 0, high: 252, step: 4 }
+priv const STACK_POINTER_ADD: rv.Range = rv.Range { low: 4, high: 1020, step: 4 }
+priv const STACK_ADJUST: rv.Range = rv.Range { low: -512, high: 496, step: 16 }
+
+priv fn short(text: str) -> rv.Reg fails { script.Error } {
+    let r = register(text)?
+    if !r.is_compact() { fail script.bad("expected a register from x8 through x15, got '$text'") }
+    r
+}
+
+priv fn nonzero(text: str) -> rv.Reg fails { script.Error } {
+    let r = register(text)?
+    if r == rv.ZERO { fail script.bad("expected a register other than zero") }
+    r
+}
+
+priv fn stack_offset(text: str) -> i32 fails { script.Error } {
+    let to = address(text)?
+    if to.base != rv.SP { fail script.bad("expected sp as the base") }
+    script.fit(STACK_OFFSET, to.offset)?.to_i32()
+}
+
+priv fn stack_value(s: script.Statement, range: rv.Range) -> i32 fails { script.Error } {
+    let value = number(s.last(), range)?
+    if register(s.operands[s.operands.len() - 2])? != rv.SP || value == 0 {
+        fail script.bad("expected sp and a nonzero offset")
+    }
+    value
+}
+
+priv fn compact(s: script.Statement) -> rv.Compact fails { script.Error } {
+    let a = s.operands
+    let count: u64 = match s.name {
+        "c.nop" | "c.ebreak" => 0,
+        "c.jr" | "c.jalr" | "c.j" | "c.jal" => 1,
+        "c.addi4spn" => 3,
+        _ => 2,
+    }
+    s.expect(count)?
+    if rv.named(rv.COMPACT_ALU, s.name) is .Some(op) { return .Combine { op, rd: short(a[0])?, b: short(a[1])? } }
+    if rv.named(rv.COMPACT_SHIFTS, s.name) is .Some(op) {
+        let rd = if op == .Sll { register(a[0])? } else { short(a[0])? }
+        return .Shift { op, rd, by: number(a[1], rv.SHIFT_RANGE)? }
+    }
+    match s.name {
+        "c.nop" => .Nop,
+        "c.ebreak" => .Breakpoint,
+        "c.jr" => .JumpTo { target: nonzero(a[0])? },
+        "c.jalr" => .CallTo { target: nonzero(a[0])? },
+        "c.j" => .Jump { offset: number(a[0], rv.COMPACT_JUMP_RANGE)? },
+        "c.jal" => .Call { offset: number(a[0], rv.COMPACT_JUMP_RANGE)? },
+        "c.beqz" => .BranchZero { a: short(a[0])?, offset: number(a[1], rv.COMPACT_BRANCH_RANGE)? },
+        "c.bnez" => .BranchNotZero { a: short(a[0])?, offset: number(a[1], rv.COMPACT_BRANCH_RANGE)? },
+        "c.add" => .Add { rd: register(a[0])?, b: nonzero(a[1])? },
+        "c.mv" => .Move { rd: register(a[0])?, b: nonzero(a[1])? },
+        "c.addi" => .AddImmediate { rd: register(a[0])?, value: number(a[1], rv.COMPACT_IMMEDIATE_RANGE)? },
+        "c.li" => .LoadImmediate { rd: register(a[0])?, value: number(a[1], rv.COMPACT_IMMEDIATE_RANGE)? },
+        "c.andi" => .AndImmediate { rd: short(a[0])?, value: number(a[1], rv.COMPACT_IMMEDIATE_RANGE)? },
+        "c.lui" => {
+            let rd = register(a[0])?
+            let value = rv.sign_extend(number(a[1], rv.UPPER_RANGE)?.to_u32(), 20)
+            if rd == rv.SP || value == 0 { fail script.bad("c.lui needs a nonzero value and a register other than sp") }
+            .LoadUpper { rd, value: script.fit(rv.COMPACT_IMMEDIATE_RANGE, value.to_i64())?.to_i32() }
+        },
+        "c.lw" | "c.sw" => {
+            let to = address(a[1])?
+            let data = short(a[0])?
+            if !to.base.is_compact() { fail script.bad("expected a base from x8 through x15") }
+            let offset = script.fit(WORD_OFFSET, to.offset)?.to_i32()
+            if s.name == "c.lw" { .Load { rd: data, base: to.base, offset } } else { .Store { source: data, base: to.base, offset } }
+        },
+        "c.lwsp" => .LoadStack { rd: nonzero(a[0])?, offset: stack_offset(a[1])? },
+        "c.swsp" => .StoreStack { source: register(a[0])?, offset: stack_offset(a[1])? },
+        "c.addi4spn" => .AddStackTo { rd: short(a[0])?, value: stack_value(s, STACK_POINTER_ADD)? },
+        "c.addi16sp" => .AdjustStack { value: stack_value(s, STACK_ADJUST)? },
+        _ => fail unknown(s),
+    }
+}

@@ -1,0 +1,354 @@
+namespace asm
+
+priv const MAX_DEPTH: u64 = 32
+priv const MAX_STEPS: u64 = 200_000
+priv const MAX_EXPANSION: u64 = 8_388_608
+priv const MAX_LINE: u64 = 1_048_576
+priv const MAX_REPEAT: u32 = 65_536
+
+priv struct Source {
+    text: str
+    word: str
+    line: u64
+}
+
+priv struct Parameter {
+    name: str
+    fallback: Option<str>
+}
+
+priv struct Macro {
+    name: str
+    parameters: Vec<Parameter>
+    body: Vec<Source>
+}
+
+priv struct Expander {
+    module: Module = Module.new()
+    listing: std.text.Builder = std.text.Builder.new()
+    macros: Map<str, Macro> = Map.new()
+    calls: u64 = 0
+    leaving: bool = false
+    invocations: u64 = 0
+    steps: u64 = 0
+    volume: u64 = 0
+}
+
+priv fn run(source: str) -> Expander fails { script.Error } {
+    let x = Expander {}
+    x.run(split_source(source), 0)?
+    x.module.finish()?
+    x
+}
+
+pub fn assemble(source: str) -> Module fails { script.Error } {
+    let x = run(source)?
+    move x.module
+}
+
+pub fn expand(source: str) -> str fails { script.Error } {
+    let x = run(source)?
+    x.listing.finish()
+}
+
+priv fn split_source(source: str) -> Vec<Source> {
+    let rows: Vec<Source> = []
+    let line: u64 = 0
+    for raw in source.split("\n") {
+        line += 1
+        push_source(mut rows, script.strip_comment(raw), line)
+    }
+    rows
+}
+
+priv fn push_source(mut rows: Vec<Source>, text: str, line: u64) {
+    let rest = text.trim()
+    loop {
+        let name = rest.skip_bytes(0, script.is_name_byte)
+        let colon = rest.skip_bytes(name, script.is_blank)
+        if name == 0 || colon == rest.len() || rest.byte(colon) != ':' { break }
+        rows.push(Source { text: rest[..colon + 1].clone(), word: "", line })
+        rest = rest[colon + 1..].trim()
+    }
+    if rest == "" { return }
+    let (word, _) = script.split_word(rest)
+    rows.push(Source { text: rest, word, line })
+}
+
+priv fn Expander.spend(mut x: Expander, size: u64) fails { script.Error } {
+    x.steps += 1
+    x.volume += size
+    if x.steps > MAX_STEPS { fail script.bad("expansion takes more than $MAX_STEPS steps") }
+    if x.volume > MAX_EXPANSION { fail script.bad("expanded source exceeds 8 MiB") }
+}
+
+priv fn Expander.run(mut x: Expander, rows: [Source], depth: u64) fails { script.Error } {
+    if depth > MAX_DEPTH { fail script.bad("expansion nesting exceeds $MAX_DEPTH") }
+    let i: u64 = 0
+    while i < rows.len() && !x.leaving {
+        let used = x.row(rows[i..], depth) catch { e => fail e.on_line(rows[i].line) }
+        i += used
+    }
+}
+
+priv fn Expander.row(mut x: Expander, rows: [Source], depth: u64) -> u64 fails { script.Error } {
+    let row = rows[0]
+    x.spend(row.text.len() + 1)?
+    if x.macros.get_cloned(row.word) is .Some(m) {
+        x.invoke(m, row, depth)?
+        return 1
+    }
+    match row.word {
+        ".macro" => return x.define(rows)?,
+        ".if" | ".ifeq" | ".ifne" | ".ifgt" | ".ifge" | ".iflt" | ".ifle" | ".ifdef" | ".ifndef" => return x.choose(rows, depth)?,
+        ".rept" => return x.repeat(rows, depth)?,
+        ".irp" | ".irpc" => return x.iterate(rows, depth)?,
+        ".exitm" => {
+            script.Statement.parse(row.text)?.expect(0)?
+            if x.calls == 0 { fail script.bad(".exitm outside a macro") }
+            x.leaving = true
+        },
+        ".purgem" => {
+            let s = script.Statement.parse(row.text)?
+            s.expect(1)?
+            if x.macros.remove(s.operands[0]) is .None { fail script.bad("macro '${s.operands[0]}' is not defined") }
+        },
+        ".error" => {
+            let s = script.Statement.parse(row.text)?
+            s.expect(1)?
+            fail script.bad(s.last())
+        },
+        ".endm" | ".endr" | ".else" | ".elseif" | ".endif" => fail script.bad("unexpected ${row.word}"),
+        _ => {
+            x.module.assemble(row.text, row.line)?
+            x.listing.push_line(row.text)
+        },
+    }
+    1
+}
+
+priv fn opens_repeat(word: str) -> bool { word is ".rept" | ".irp" | ".irpc" }
+
+priv fn opens_condition(word: str) -> bool {
+    word is ".if" | ".ifeq" | ".ifne" | ".ifgt" | ".ifge" | ".iflt" | ".ifle" | ".ifdef" | ".ifndef"
+}
+
+priv fn block_end(rows: [Source], opens: str -> bool, close: str) -> u64 fails { script.Error } {
+    let depth: u64 = 0
+    for i in 1..rows.len() {
+        if opens(rows[i].word) { depth += 1 }
+        if rows[i].word != close { continue }
+        if depth == 0 {
+            script.Statement.parse(rows[i].text)?.expect(0)?
+            return i
+        }
+        depth -= 1
+    }
+    fail script.bad("missing $close")
+}
+
+priv fn Expander.define(mut x: Expander, rows: [Source]) -> u64 fails { script.Error } {
+    let end = block_end(rows, { word => word == ".macro" }, ".endm")?
+    let header = script.Statement.parse(rows[0].text[".macro".len()..].clone())?
+    let name = header.name
+    script.check_name(name)?
+    if name.starts_with(".") { fail script.bad("macro names cannot begin with a dot") }
+    if x.macros.contains(name) { fail script.bad("duplicate macro '$name'") }
+    let parameters: Vec<Parameter> = []
+    for operand in header.operands {
+        let p = parameter(operand)?
+        if (parameters.any { known => known.name == p.name }) { fail script.bad("duplicate parameter '${p.name}'") }
+        parameters.push(p)
+    }
+    let body = rows[1..end].to_vec()
+    if (body.any { row => row.word == ".macro" }) { fail script.bad("nested macro definition") }
+    x.macros.insert(name.clone(), Macro { name: name.clone(), parameters, body })
+    end + 1
+}
+
+priv fn parameter(text: str) -> Parameter fails { script.Error } {
+    let equals = text.skip_bytes(0, { c => c != '=' })
+    let p = if equals < text.len() { Parameter { name: text[..equals].trim(), fallback: .Some(text[equals + 1..].trim()) } }
+            else { Parameter { name: (text.strip_suffix(":req") ?? text.clone()).trim(), fallback: .None } }
+    script.check_name(p.name)?
+    if p.fallback is .Some(value) && value == "" { fail script.bad("empty default for '${p.name}'") }
+    p
+}
+
+priv fn Macro.bind(m: Macro, call: script.Statement) -> Map<str, str> fails { script.Error } {
+    let values = Map.new<str, str>()
+    let position: u64 = 0
+    let has_keywords = false
+    for operand in call.operands {
+        let equals = if operand.starts_with("\"") { operand.len() } else { operand.skip_bytes(0, { c => c != '=' }) }
+        let (name, value) = if equals < operand.len() {
+            has_keywords = true
+            (operand[..equals].trim(), operand[equals + 1..].trim())
+        } else {
+            if has_keywords { fail script.bad("positional argument after a keyword") }
+            if position == m.parameters.len() { fail script.bad("too many arguments to '${m.name}'") }
+            position += 1
+            (m.parameters[position - 1].name.clone(), operand.clone())
+        }
+        if !(m.parameters.any { p => p.name == name }) { fail script.bad("unknown parameter '$name'") }
+        if values.contains(name) { fail script.bad("repeated argument '$name'") }
+        if value == "" { fail script.bad("empty argument '$name'") }
+        values.insert(name, value)
+    }
+    for p in m.parameters {
+        if values.contains(p.name) { continue }
+        let value = p.fallback.clone() ?? fail script.bad("missing argument '${p.name}' to '${m.name}'")
+        values.insert(p.name.clone(), value)
+    }
+    values
+}
+
+priv fn Expander.invoke(mut x: Expander, m: Macro, row: Source, depth: u64) fails { script.Error } {
+    let values = m.bind(script.Statement.parse(row.text)?)?
+    let body = x.instantiate(m.body, values)?
+    x.calls += 1
+    x.run(body, depth + 1)?
+    x.calls -= 1
+    x.leaving = false
+}
+
+priv fn Expander.repeat(mut x: Expander, rows: [Source], depth: u64) -> u64 fails { script.Error } {
+    let end = block_end(rows, opens_repeat, ".endr")?
+    let s = script.Statement.parse(rows[0].text)?
+    s.expect(1)?
+    let count = absolute(x.module.substitute(s.operands[0]))?
+    if count > MAX_REPEAT { fail script.bad("repeat count exceeds $MAX_REPEAT") }
+    for _ in 0..count {
+        if x.leaving { break }
+        x.spend(0)?
+        x.run(rows[1..end], depth + 1)?
+    }
+    end + 1
+}
+
+priv fn Expander.iterate(mut x: Expander, rows: [Source], depth: u64) -> u64 fails { script.Error } {
+    let end = block_end(rows, opens_repeat, ".endr")?
+    let header = script.Statement.parse(rows[0].text)?
+    for value in iteration_values(header)? {
+        if x.leaving { break }
+        let values = Map.new<str, str>()
+        values.insert(header.operands[0].clone(), value.clone())
+        x.run(x.instantiate(rows[1..end], values)?, depth + 1)?
+    }
+    end + 1
+}
+
+priv fn iteration_values(header: script.Statement) -> Vec<str> fails { script.Error } {
+    header.expect_between(2, if header.name == ".irp" { std.u64.MAX } else { 2 })?
+    script.check_name(header.operands[0])?
+    if header.name == ".irp" { return header.operands.slice(1, header.operands.len()) }
+    let text = header.operands[1]
+    let characters = if text.starts_with("\"") { script.unquote(text)? } else { std.bytes.of_str(text) }
+    if (characters.any { c => c < 32 || c >= 127 }) { fail script.bad(".irpc takes printable ASCII") }
+    [std.text.from_scalar(c.to_u32()) for c in characters]
+}
+
+priv fn Expander.condition(x: Expander, text: str) -> bool fails { script.Error } {
+    let s = script.Statement.parse(text)?
+    s.expect(1)?
+    if s.name is ".ifdef" | ".ifndef" { return x.module.is_defined(s.operands[0])? == (s.name == ".ifdef") }
+    let value = script.evaluate(x.module.substitute(s.operands[0]))?
+    match s.name {
+        ".ifeq" => value == 0,
+        ".ifgt" => value > 0,
+        ".ifge" => value >= 0,
+        ".iflt" => value < 0,
+        ".ifle" => value <= 0,
+        _ => value != 0,
+    }
+}
+
+priv fn Expander.choose(mut x: Expander, rows: [Source], depth: u64) -> u64 fails { script.Error } {
+    let holds = x.condition(rows[0].text)?
+    let start: u64 = 1
+    let has_run = false
+    let has_else = false
+    let nested: u64 = 0
+    for i in 1..rows.len() {
+        let row = rows[i]
+        if opens_condition(row.word) { nested += 1 }
+        if nested > 0 {
+            if row.word == ".endif" { nested -= 1 }
+            continue
+        }
+        if !(row.word is ".elseif" | ".else" | ".endif") { continue }
+        if holds && !has_run {
+            x.run(rows[start..i], depth + 1)?
+            has_run = true
+        }
+        start = i + 1
+        if row.word == ".endif" {
+            script.Statement.parse(row.text)?.expect(0)?
+            return i + 1
+        }
+        if has_else { fail script.bad("clause after .else").on_line(row.line) }
+        if row.word == ".else" {
+            script.Statement.parse(row.text)?.expect(0)?
+            has_else = true
+            holds = true
+        } else if !has_run { holds = x.condition(row.text) catch { e => fail e.on_line(row.line) } }
+    }
+    fail script.bad("missing .endif")
+}
+
+priv fn Expander.instantiate(mut x: Expander, rows: [Source], values: Map<str, str>) -> Vec<Source> fails { script.Error } {
+    let invocation = x.invocations
+    x.invocations += 1
+    let body: Vec<Source> = []
+    let nested: u64 = 0
+    for row in rows {
+        if opens_repeat(row.word) { nested += 1 }
+        let text = interpolate(row.text, values, invocation, nested > 0) catch { e => fail e.on_line(row.line) }
+        if row.word == ".endr" && nested > 0 { nested -= 1 }
+        x.spend(text.len())?
+        push_source(mut body, text, row.line)
+    }
+    body
+}
+
+priv fn interpolate(text: str, values: Map<str, str>, invocation: u64, is_nested: bool) -> str fails { script.Error } {
+    let out = ""
+    let at: u64 = 0
+    let quoted = false
+    while at < text.len() {
+        let stop = text.skip_bytes(at, { c => c != '\\' && c != '"' })
+        out.push(text[at..stop])
+        at = stop
+        if at == text.len() { break }
+        if text.byte(at) == '"' {
+            quoted = !quoted
+            out.push("\"")
+            at += 1
+            continue
+        }
+        if at + 1 == text.len() { fail script.bad("trailing macro escape") }
+        let next = text.byte(at + 1)
+        if next == '\\' || next == '"' {
+            out.push(text[at..at + 2])
+            at += 2
+        } else if next == '@' {
+            out.push_u64(invocation)
+            at += 2
+        } else if text.matches_at(at, "\\()") { at += 3 }
+        else {
+            let end = text.skip_bytes(at + 1, script.is_name_byte)
+            let name = text[at + 1..end].clone()
+            if values.get_view(name) is .Some(value) { out.push(value) }
+            else if quoted || is_nested {
+                out.push(text[at..end])
+                if is_nested && text.matches_at(end, "\\()") {
+                    out.push("\\()")
+                    end += 3
+                }
+            } else { fail script.bad("unknown macro argument '$name'") }
+            at = end
+        }
+        if out.len() > MAX_LINE { fail script.bad("expanded line exceeds 1 MiB") }
+    }
+    out
+}

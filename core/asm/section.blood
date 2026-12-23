@@ -1,0 +1,172 @@
+namespace asm
+
+pub const MAX_SECTION: u64 = 16_777_216
+
+pub struct Label {
+    pub name: str
+    pub offset: u64
+}
+
+pub struct Fixup {
+    pub target: str
+    pub kind: elf.RelocationKind
+    pub offset: u64
+    pub addend: i32 = 0
+}
+
+priv struct Difference {
+    left: str
+    right: str
+    addend: i64
+    line: u64
+    offset: u64
+    width: u32
+}
+
+pub struct Section {
+    pub name: str
+    pub group: elf.Group
+    pub retain: bool = false
+    pub align: u64
+    pub data: Vec<u8> = []
+    pub labels: Vec<Label> = []
+    pub fixups: Vec<Fixup> = []
+    pub rows: Vec<dwarf.Row> = []
+    priv differences: Vec<Difference> = []
+}
+
+pub fn Section.new(group: elf.Group, name: str) -> Section {
+    Section { name: name.clone(), group, align: if group == .Text { 4 } else { 1 } }
+}
+
+pub fn Section.check_room(s: Section, more: u64) fails { script.Error } {
+    if more > MAX_SECTION || s.data.len() + more > MAX_SECTION { fail script.bad("section exceeds 16 MiB") }
+}
+
+pub fn Section.push_low_bytes(mut s: Section, value: u32, width: u32) {
+    for i in 0..width { s.data.push((value >> (8 * i)).to_u8()) }
+}
+
+pub fn Section.fill(mut s: Section, count: u64, byte: u8) fails { script.Error } {
+    s.check_room(count)?
+    s.data.resize_u8(s.data.len() + count, byte)
+}
+
+pub fn Section.take_differences(mut s: Section) -> Vec<Difference> { std.mem.replace(mut s.differences, []) }
+
+pub fn Section.set_low_bytes(mut s: Section, at: u64, value: u32, width: u32) {
+    for i in 0..width { s.data[at + i.to_u64()] = (value >> (8 * i)).to_u8() }
+}
+
+priv fn split_addend(text: str) -> (str, i32) fails { script.Error } {
+    let at = text.skip_bytes(1, { c => c != '+' && c != '-' })
+    let name = text[..at].trim()
+    script.check_name(name)?
+    let addend = if at == text.len() { 0 } else { script.evaluate(text[at..].clone())? }
+    (name, script.fit(rv.Range { low: -0x8000_0000, high: 0x7fff_ffff }, addend)?.to_i32())
+}
+
+pub fn Section.refer(mut s: Section, expression: str, kind: elf.RelocationKind) fails { script.Error } {
+    let (target, addend) = split_addend(expression)?
+    s.fixups.push(Fixup { target, kind, addend, offset: s.data.len() })
+}
+
+pub fn Section.emit_address_pair(mut s: Section, statement: script.Statement) fails { script.Error } {
+    let is_load = statement.name is "la" | "lla"
+    let is_tail = statement.name == "tail"
+    if is_load { statement.expect(2)? } else { statement.expect_between(1, if is_tail { 1 } else { 2 })? }
+    let rd = if statement.operands.len() == 2 { register(statement.operands[0])? } else if is_tail { rv.ZERO } else { rv.RA }
+    if rd == rv.ZERO && !is_tail { fail script.bad("${statement.name} needs a register other than zero") }
+    let temporary = if is_tail { rv.T1 } else { rd }
+    let at = s.data.len()
+    s.refer(statement.last(), if is_load { .PcHigh } else { .CallPlt })?
+    s.data.push_u32_le(rv.Instruction.Auipc { rd: temporary, value: 0 }.encode())
+    if is_load {
+        let anchor = ".L@pc${s.name}_$at"
+        s.labels.push(Label { name: anchor.clone(), offset: at })
+        s.fixups.push(Fixup { target: anchor, kind: .PcLowLoad, offset: at + 4 })
+        s.data.push_u32_le(rv.Instruction.Immediate { op: .Add, rd, a: temporary, value: 0 }.encode())
+    } else { s.data.push_u32_le(rv.Instruction.Jalr { rd, base: temporary, offset: 0 }.encode()) }
+}
+
+pub fn Section.emit_constant(mut s: Section, statement: script.Statement) fails { script.Error } {
+    statement.expect(2)?
+    let rd = register(statement.operands[0])?
+    let value = script.fit(rv.WORD_RANGE, script.evaluate(statement.operands[1])?)?.to_u32()
+    let high = rv.high_part(value)
+    let low = rv.low_part(value)
+    if high != 0 { s.data.push_u32_le(rv.Instruction.Lui { rd, value: high }.encode()) }
+    if high == 0 || low != 0 {
+        let a = if high == 0 { rv.ZERO } else { rd }
+        s.data.push_u32_le(rv.Instruction.Immediate { op: .Add, rd, a, value: low }.encode())
+    }
+}
+
+priv fn low_relocation(name: str, load: elf.RelocationKind, store: elf.RelocationKind) -> Option<elf.RelocationKind> {
+    if rv.named(rv.STORES, name) is .Some(_) { return .Some(store) }
+    let is_immediate = rv.named(rv.IMMEDIATES, name) is .Some(op) && !op.is_shift()
+    if is_immediate || name == "jalr" || rv.named(rv.LOADS, name) is .Some(_) { .Some(load) } else { .None }
+}
+
+priv fn modifier_kind(modifier: str, name: str) -> elf.RelocationKind fails { script.Error } {
+    let kind: Option<elf.RelocationKind> = match modifier {
+        "%hi" if name == "lui" => .Some(.High),
+        "%pcrel_hi" if name == "auipc" => .Some(.PcHigh),
+        "%lo" => low_relocation(name, .LowLoad, .LowStore),
+        "%pcrel_lo" => low_relocation(name, .PcLowLoad, .PcLowStore),
+        _ => .None,
+    }
+    kind ?? fail script.bad("$modifier does not go with $name")
+}
+
+priv fn closing_parenthesis(text: str) -> u64 fails { script.Error } {
+    let depth: u64 = 1
+    for i in 0..text.len() {
+        if text.byte(i) == '(' { depth += 1 }
+        if text.byte(i) == ')' { depth -= 1 }
+        if depth == 0 { return i }
+    }
+    fail script.bad("unclosed relocation modifier")
+}
+
+pub fn Section.lower_modifier(mut s: Section, mut statement: script.Statement) fails { script.Error } {
+    let count = statement.operands.len()
+    if count == 0 || !statement.operands[count - 1].starts_with("%") { return }
+    let operand = statement.last()
+    let open = operand.find("(") ?? fail script.bad("missing '(' after $operand")
+    let kind = modifier_kind(operand[..open].clone(), statement.name)?
+    let inner = operand[open + 1..].clone()
+    let end = closing_parenthesis(inner)?
+    let expression = inner[..end].trim()
+    let rest = inner[end + 1..].trim()
+    if expression == "" { fail script.bad("empty relocation expression") }
+    if rest != "" && !rest.starts_with("(") { fail script.bad("unexpected text after relocation") }
+    if kind is .High | .LowLoad | .LowStore && !script.is_name_start(expression.byte(0)) {
+        let value = script.fit(rv.WORD_RANGE, script.evaluate(expression)?)?.to_u32()
+        let field = if kind == .High { rv.high_part(value).to_i64() } else { rv.low_part(value).to_i64() }
+        statement.operands[count - 1] = "$field$rest"
+        return
+    }
+    s.refer(expression, kind)?
+    if kind.is_pc_low() && s.fixups[s.fixups.len() - 1].addend != 0 {
+        fail script.bad("a PC-relative low part names the label of its auipc, without an addend")
+    }
+    statement.operands[count - 1] = "0$rest"
+}
+
+priv fn jump_kind(name: str) -> Option<elf.RelocationKind> {
+    match name {
+        "c.beqz" | "c.bnez" => .Some(.CompactBranch),
+        "c.j" | "c.jal" => .Some(.CompactJump),
+        "jal" => .Some(.Jump),
+        _ => if rv.named(rv.CONDITIONS, name) is .Some(_) { .Some(.Branch) } else { .None },
+    }
+}
+
+pub fn Section.lower_target(mut s: Section, mut statement: script.Statement) fails { script.Error } {
+    let count = statement.operands.len()
+    let .Some(kind) = jump_kind(statement.name) else { return }
+    if count == 0 || !script.is_name_start(statement.operands[count - 1].byte(0)) { return }
+    s.refer(statement.last(), kind)?
+    statement.operands[count - 1] = "0"
+}
