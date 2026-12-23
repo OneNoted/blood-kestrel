@@ -66,7 +66,14 @@ pub fn File.contents(file: File, section: Section) -> [u8] from { file } {
 
 pub fn File.is_compact(file: File) -> bool { file.flags & COMPACT_CODE != 0 }
 
+pub fn File.require_executable(file: File) fails { Error } {
+    if file.kind != .Executable || file.flags > COMPACT_CODE {
+        fail .Unsupported { what: "file, expected a static RV32 executable" }
+    }
+}
+
 pub fn File.segments(file: File) -> Vec<Segment> fails { Error } {
+    file.require_executable()?
     let bytes = file.bytes.view_of()
     let start = u64_at(bytes, 28)
     let count = u16_at(bytes, 44).to_u64()
@@ -134,6 +141,7 @@ priv fn read_section(bytes: [u8], at: u64) -> Section fails { Error } {
         info: u64_at(bytes, at + 28), align: u64_at(bytes, at + 32), entry_size: u64_at(bytes, at + 36)
     }
     if s.kind != .Nobits { check_span(bytes, s.offset, s.size, "section")? }
+    if s.address.to_u64() + s.size > std.u32.MAX_U64 + 1 { fail .Malformed { what: "section size" } }
     if s.align > 1 && !is_power(s.align) { fail .Malformed { what: "section alignment" } }
     s
 }

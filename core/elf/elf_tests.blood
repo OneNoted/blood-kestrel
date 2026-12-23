@@ -43,6 +43,9 @@ test "damaged headers, names and tables are refused" {
         bad.put_u32_le(at, 0xffffffff)
         assert (try File.read(bad)).is_err()
     }
+    let far = bytes.clone()
+    far.put_u32_le(table + SECTION_SIZE + 12, 0xfffffffe)
+    assert (try File.read(far)).is_err()
 }
 
 test "no truncated or altered object makes the reader trap" {
