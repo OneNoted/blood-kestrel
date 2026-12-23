@@ -25,6 +25,12 @@ priv struct Selection {
 }
 
 @derive(Copy)
+priv struct Description {
+    symbol: u64
+    line: u64
+}
+
+@derive(Copy)
 priv struct NumericLabel {
     defined: u64 = 0
     wanted_on: Option<u64> = .None
@@ -35,6 +41,7 @@ pub struct Module {
     pub extensions: rv.Extensions = rv.Extensions {}
     pub symbols: Vec<elf.Symbol> = []
     priv symbol_index: Map<str, u64> = Map.new()
+    priv descriptions: Vec<Description> = []
     priv labels: Map<str, Position> = Map.new()
     priv constants: Map<str, Constant> = Map.new()
     priv numeric: [NumericLabel; 10] = [NumericLabel {}; 10]
@@ -71,7 +78,7 @@ pub fn Module.assemble(mut m: Module, text: str, line: u64) fails { script.Error
             if s.operands[0] != "rvc" { fail script.bad("expected .option rvc") }
             m.extensions.compact = true
         },
-        ".type" | ".size" => m.describe_symbol(s)?,
+        ".type" | ".size" => m.describe_symbol(s, line)?,
         ".weak" | ".global" | ".globl" | ".extern" => {
             s.expect_between(1, std.u64.MAX)?
             for name in s.operands {
@@ -226,9 +233,10 @@ priv fn Module.declare(mut m: Module, name: str) -> u64 fails { script.Error } {
     i
 }
 
-priv fn Module.describe_symbol(mut m: Module, s: script.Statement) fails { script.Error } {
+priv fn Module.describe_symbol(mut m: Module, s: script.Statement, line: u64) fails { script.Error } {
     s.expect(2)?
     let i = m.declare(s.operands[0])?
+    m.descriptions.push(Description { symbol: i, line })
     let value = m.substitute(s.operands[1])
     if s.name == ".size" {
         m.symbols[i].size = m.symbol_size(value)?
@@ -321,6 +329,12 @@ pub fn Module.finish(mut m: Module) fails { script.Error } {
     for digit in 0..10 {
         if m.numeric[digit].wanted_on is .Some(line) {
             fail script.bad("missing later numeric label ${digit}f").on_line(line)
+        }
+    }
+    for d in m.descriptions {
+        let symbol = m.symbols[d.symbol]
+        if symbol.binding == .Local && symbol.place == .Undefined && !m.labels.contains(symbol.name) {
+            fail script.bad("undefined local symbol '${symbol.name}'").on_line(d.line)
         }
     }
     for i in 0..m.sections.len() {

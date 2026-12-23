@@ -23,18 +23,21 @@ test "problems keep the line of the source" {
         ("nop\n.bss\n.word 1", "line 3: .bss holds only zeros"),
         ("nop\n.pushsection .data", "line 2: missing .popsection"),
         ("nop\nj 9f", "line 2: missing later numeric label 9f"),
+        ("nop\n.type gohst,@function\nghost: ret", "line 2: undefined local symbol 'gohst'"),
+        (".rept 1,2\n.endr", "line 1: .rept expects 1 operand, got 2"),
+        (".macro again\nagain\n.endm\nagain", "line 4: line 2: expansion nesting exceeds 32"),
     ] { assert kit.complaint(source) == message }
 }
 
-test "data takes addends, alignment and little-endian values" {
-    let bytes = kit.assemble("j target+4\n.word target - 1\n.byte -1, 0x80\n.half 0xabcd\n.balign 16,85\ntarget: nop\nret")?
-    assert kit.word(bytes, 0) == encode("j 20")? && kit.word(bytes, 4) == 15
 test "a dot is the address of the jump itself" {
     for (jump, distance) in [("j .", "j 0"), ("beqz a0, .+8", "beqz a0, 8"), ("jal . - 4", "jal -4")] {
         assert kit.word(kit.assemble("nop\n$jump")?, 4) == encode(distance)?
     }
 }
 
+test "data takes addends, alignment and little-endian values" {
+    let bytes = kit.assemble("j target+4\n.word target - 1\n.byte -1, 0x80\n.half 0xabcd\n.balign 16,85\ntarget: nop\nret")?
+    assert kit.word(bytes, 0) == encode("j 20")? && kit.word(bytes, 4) == 15
     assert kit.word(bytes, 8) == 0xabcd80ff && kit.word(bytes, 12) == 0x55555555
     let words = kit.assemble(".word 1<<31\n.zero 2*2\n.balign 1<<4\n.half 0x20 | (1 << 8)")?
     assert words.len() == 18 && kit.word(words, 0) == 0x80000000 && kit.half(words, 16) == 0x120

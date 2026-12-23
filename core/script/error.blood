@@ -7,7 +7,9 @@ pub struct Error {
 
 impl std.Show for Error {
     fn show(e: Error, mut out: str) {
-        for line in e.trail { out.push("line $line: ") }
+        for i in 0..e.trail.len() {
+            if i == 0 || e.trail[i] != e.trail[i - 1] { out.push("line ${e.trail[i]}: ") }
+        }
         out.push(e.message)
     }
 }

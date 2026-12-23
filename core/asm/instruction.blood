@@ -173,7 +173,7 @@ priv fn plain_address(s: script.Statement) -> rv.Reg fails { script.Error } {
 
 priv fn unknown(s: script.Statement) -> script.Error {
     for (name, count, _) in ALIASES {
-        if name == s.name { return script.bad("${s.name} expects $count operands, got ${s.operands.len()}") }
+        if name == s.name { return script.wrong_count(s, count) }
     }
     script.bad("unknown instruction '${s.name}'")
 }

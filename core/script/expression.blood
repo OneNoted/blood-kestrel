@@ -2,6 +2,21 @@ namespace script
 
 priv const MAX_DEPTH: u64 = 32
 
+@derive(Copy)
+priv enum Operator { Add, Subtract, And, Or, Xor, Multiply, Divide, Remainder, ShiftLeft, ShiftRight }
+
+@derive(Copy)
+priv struct Infix {
+    operator: Operator
+    level: u64
+    size: u64
+}
+
+priv const OPERATORS: [(str, u64, Operator); 10] = [
+    ("+", 1, .Add), ("-", 1, .Subtract), ("&", 2, .And), ("|", 2, .Or), ("^", 2, .Xor),
+    ("*", 3, .Multiply), ("/", 3, .Divide), ("%", 3, .Remainder), ("<<", 3, .ShiftLeft), (">>", 3, .ShiftRight),
+]
+
 pub fn number(text: str) -> u32 fails { Error } {
     let (digits, radix): (str, u8) = if text.starts_with("0x") || text.starts_with("0X") { (text[2..].clone(), 16) }
                                      else if text.starts_with("0b") || text.starts_with("0B") { (text[2..].clone(), 2) }
@@ -24,32 +39,22 @@ pub fn evaluate(text: str) -> i64 fails { Error } {
 
 priv fn skip_blanks(text: str, mut at: u64) { at = text.skip_bytes(at, is_blank) }
 
-priv fn precedence(op: str) -> u64 {
-    match op {
-        "*" | "/" | "%" | "<<" | ">>" => 3,
-        "&" | "|" | "^" => 2,
-        "+" | "-" => 1,
-        _ => 0,
+priv fn infix_at(text: str, at: u64) -> Option<Infix> {
+    for (sign, level, operator) in OPERATORS {
+        if text.matches_at(at, sign) { return .Some(Infix { operator, level, size: sign.len() }) }
     }
-}
-
-priv fn operator_at(text: str, at: u64) -> str {
-    if at >= text.len() || text.byte(at) > 127 { return "" }
-    let c = text.byte(at)
-    let size: u64 = if (c == '<' || c == '>') && at + 1 < text.len() && text.byte(at + 1) == c { 2 } else { 1 }
-    text[at..at + size].clone()
+    .None
 }
 
 priv fn sum(text: str, mut at: u64, lowest: u64, depth: u64) -> i64 fails { Error } {
     let value = operand(text, mut at, depth)?
     loop {
         skip_blanks(text, mut at)
-        let op = operator_at(text, at)
-        let level = precedence(op)
-        if level < lowest { return value }
-        at += op.len()
-        let right = sum(text, mut at, level + 1, depth + 1)?
-        value = fit(rv.WORD_RANGE, combine(value, op, right)?)?
+        let .Some(infix) = infix_at(text, at) else { return value }
+        if infix.level < lowest { return value }
+        at += infix.size
+        let right = sum(text, mut at, infix.level + 1, depth + 1)?
+        value = fit(rv.WORD_RANGE, infix.operator.apply(value, right)?)?
     }
 }
 
@@ -61,7 +66,7 @@ priv fn operand(text: str, mut at: u64, depth: u64) -> i64 fails { Error } {
         '(' => {
             at += 1
             let value = sum(text, mut at, 1, depth + 1)?
-            if operator_at(text, at) != ")" { fail bad("missing ')' in '$text'") }
+            if !text.matches_at(at, ")") { fail bad("missing ')' in '$text'") }
             at += 1
             value
         },
@@ -86,19 +91,18 @@ priv fn operand(text: str, mut at: u64, depth: u64) -> i64 fails { Error } {
     }
 }
 
-priv fn combine(a: i64, op: str, b: i64) -> i64 fails { Error } {
-    match op {
-        "+" => a + b,
-        "-" => a - b,
-        "*" => std.i64.checked_mul(a, b) catch { _ => fail bad("product exceeds 32 bits") },
-        "/" | "%" if b == 0 => fail bad("division by zero"),
-        "/" => a / b,
-        "%" => a % b,
-        "<<" => a << fit(rv.SHIFT_RANGE, b)?,
-        ">>" => a.to_u32().to_i64() >> fit(rv.SHIFT_RANGE, b)?,
-        "&" => (a.to_u32() & b.to_u32()).to_i64(),
-        "|" => (a.to_u32() | b.to_u32()).to_i64(),
-        "^" => (a.to_u32() ^ b.to_u32()).to_i64(),
-        _ => fail bad("unknown operator '$op'"),
+priv fn Operator.apply(operator: Operator, a: i64, b: i64) -> i64 fails { Error } {
+    match operator {
+        .Add => a + b,
+        .Subtract => a - b,
+        .Multiply => std.i64.checked_mul(a, b) catch { _ => fail bad("product exceeds 32 bits") },
+        .Divide | .Remainder if b == 0 => fail bad("division by zero"),
+        .Divide => a / b,
+        .Remainder => a % b,
+        .ShiftLeft => a << fit(rv.SHIFT_RANGE, b)?,
+        .ShiftRight => a.to_u32().to_i64() >> fit(rv.SHIFT_RANGE, b)?,
+        .And => (a.to_u32() & b.to_u32()).to_i64(),
+        .Or => (a.to_u32() | b.to_u32()).to_i64(),
+        .Xor => (a.to_u32() ^ b.to_u32()).to_i64(),
     }
 }
