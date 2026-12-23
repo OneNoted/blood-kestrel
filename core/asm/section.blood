@@ -167,6 +167,11 @@ pub fn Section.lower_target(mut s: Section, mut statement: script.Statement) fai
     let count = statement.operands.len()
     let .Some(kind) = jump_kind(statement.name) else { return }
     if count == 0 || !script.is_name_start(statement.operands[count - 1].byte(0)) { return }
-    s.refer(statement.last(), kind)?
+    let target = statement.last()
+    if target.skip_bytes(0, script.is_name_byte) == 1 && target.byte(0) == '.' {
+        statement.operands[count - 1] = "0${target[1..]}"
+        return
+    }
+    s.refer(target, kind)?
     statement.operands[count - 1] = "0"
 }

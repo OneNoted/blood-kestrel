@@ -29,6 +29,12 @@ test "problems keep the line of the source" {
 test "data takes addends, alignment and little-endian values" {
     let bytes = kit.assemble("j target+4\n.word target - 1\n.byte -1, 0x80\n.half 0xabcd\n.balign 16,85\ntarget: nop\nret")?
     assert kit.word(bytes, 0) == encode("j 20")? && kit.word(bytes, 4) == 15
+test "a dot is the address of the jump itself" {
+    for (jump, distance) in [("j .", "j 0"), ("beqz a0, .+8", "beqz a0, 8"), ("jal . - 4", "jal -4")] {
+        assert kit.word(kit.assemble("nop\n$jump")?, 4) == encode(distance)?
+    }
+}
+
     assert kit.word(bytes, 8) == 0xabcd80ff && kit.word(bytes, 12) == 0x55555555
     let words = kit.assemble(".word 1<<31\n.zero 2*2\n.balign 1<<4\n.half 0x20 | (1 << 8)")?
     assert words.len() == 18 && kit.word(words, 0) == 0x80000000 && kit.half(words, 16) == 0x120

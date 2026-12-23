@@ -38,7 +38,7 @@ A label is a name and a colon. The labels `0:` to `9:` can be used again and aga
 
 Numbers are decimal, `0x` or `0b`. Operators bind like in the GNU assembler: `* / % << >>` first, then `& ^ |`, then `+ -`. So `1 + 2 << 3` is 17, and parentheses are clearer. Every intermediate value has to fit 32 bits, signed or unsigned.
 
-`.` is the current address. Two labels of the same section can be subtracted, which gives tables that do not care where they are loaded, as in [dispatch.s](../examples/dispatch.s). `%hi` and `%lo` split an address, `%pcrel_hi` and `%pcrel_lo` split a distance.
+`.` is the current address, in a jump such as `j .` and in a distance such as `. - start`. Two labels of the same section can be subtracted, which gives tables that do not care where they are loaded, as in [dispatch.s](../examples/dispatch.s). `%hi` and `%lo` split an address, `%pcrel_hi` and `%pcrel_lo` split a distance.
 
 `.equ` and `.equiv` name a constant for good, `.set` can change it later. Define constants before you use them.
 
