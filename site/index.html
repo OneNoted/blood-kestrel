@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kestrel: RISC-V assembler and simulator in your browser</title>
+<meta name="description" content="Edit a RISC-V program and watch registers, memory, pins and serial output change tick by tick. Step back in time. Nothing to install.">
+<link rel="canonical" href="https://onenoted.github.io/blood-kestrel/">
+<meta name="theme-color" content="#c3d0db">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Kestrel">
+<meta property="og:title" content="Kestrel: RISC-V assembler and simulator in your browser">
+<meta property="og:description" content="Edit a RISC-V program and watch registers, memory, pins and serial output change tick by tick. Step back in time. Nothing to install.">
+<meta property="og:url" content="https://onenoted.github.io/blood-kestrel/">
+<meta property="og:image" content="https://onenoted.github.io/blood-kestrel/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A hovering bird on a yellow LED matrix above a chip, next to the RISC-V assembly program that draws it">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="touch.png">
+<link rel="stylesheet" href="style.css">
+<link rel="preload" href="b612-bold.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="b612-regular.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="kestrel.wasm" as="fetch" crossorigin>
+<noscript><style>.bench { display: none; }</style></noscript>
+<script type="module" src="page.js"></script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://onenoted.github.io/blood-kestrel/#app",
+      "name": "Kestrel",
+      "description": "Assembler, linker, simulator and debugger for small 32-bit RISC-V firmware, in the browser and on the command line.",
+      "url": "https://onenoted.github.io/blood-kestrel/",
+      "image": "https://onenoted.github.io/blood-kestrel/card.png",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Any with a web browser; Linux and macOS for the command line",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "name": "Kestrel",
+      "codeRepository": "https://github.com/OneNoted/blood-kestrel",
+      "programmingLanguage": "Blood",
+      "runtimePlatform": "WebAssembly",
+      "targetProduct": { "@id": "https://onenoted.github.io/blood-kestrel/#app" }
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<header class="top">
+  <a class="name" href="./" aria-label="Kestrel, start of the page">
+    <svg viewBox="0 0 64 32" width="56" height="28" aria-hidden="true"><path d="M0.3 2a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M4.3 2a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M56.3 2a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M60.3 2a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M0.3 6a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M4.3 6a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M8.3 6a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M12.3 6a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M48.3 6a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M52.3 6a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M56.3 6a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M60.3 6a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M4.3 10a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M8.3 10a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M12.3 10a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M16.3 10a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M28.3 10a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M32.3 10a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M44.3 10a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M48.3 10a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M52.3 10a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M56.3 10a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M8.3 14a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M12.3 14a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M16.3 14a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M20.3 14a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M24.3 14a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M28.3 14a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M32.3 14a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M36.3 14a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M40.3 14a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M44.3 14a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M48.3 14a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M52.3 14a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M16.3 18a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M20.3 18a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M24.3 18a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M28.3 18a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M32.3 18a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M36.3 18a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M40.3 18a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M44.3 18a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M24.3 22a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M28.3 22a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M32.3 22a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M36.3 22a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M24.3 26a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M28.3 26a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M32.3 26a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M36.3 26a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M20.3 30a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M24.3 30a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M36.3 30a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0M40.3 30a1.7 1.7 0 1 0 3.4 0a1.7 1.7 0 1 0 -3.4 0"/></svg>
+    Kestrel
+  </a>
+  <nav aria-label="Page">
+    <a href="#chip">The chip</a>
+    <a href="#command-line">Command line</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/OneNoted/blood-kestrel">Source</a>
+  </nav>
+</header>
+<main>
+  <div class="intro">
+    <h1>Write RISC-V assembly and watch the chip run it</h1>
+    <p>This program draws the bird on a simulated 32-bit chip, live in this page. Flip a 1 in the code, hold the button, or slow the clock until only one row is lit.</p>
+  </div>
+
+  <section class="bench" id="bench" aria-label="Playground">
+    <div class="board">
+      <div class="module">
+        <canvas id="panel" role="img" aria-label="LEDs driven by the pins of the chip"></canvas>
+        <p class="silk" id="wiring">Pins 15 to 0 drive the columns, 16 to 23 the rows</p>
+      </div>
+      <div class="switch">
+        <button class="push" id="push" type="button" aria-label="Hold to press the button on the board"></button>
+        <p class="silk">Hold: <span id="push-pin">pin 24</span></p>
+      </div>
+      <div class="package">
+        <div class="legs" role="toolbar" aria-label="Pins 15 to 0, click an input to drive it high">
+            <button class="leg" type="button" data-pin="15" tabindex="0" aria-pressed="false" aria-label="Pin 15"><span>15</span></button>
+            <button class="leg" type="button" data-pin="14" tabindex="-1" aria-pressed="false" aria-label="Pin 14"><span>14</span></button>
+            <button class="leg" type="button" data-pin="13" tabindex="-1" aria-pressed="false" aria-label="Pin 13"><span>13</span></button>
+            <button class="leg" type="button" data-pin="12" tabindex="-1" aria-pressed="false" aria-label="Pin 12"><span>12</span></button>
+            <button class="leg" type="button" data-pin="11" tabindex="-1" aria-pressed="false" aria-label="Pin 11"><span>11</span></button>
+            <button class="leg" type="button" data-pin="10" tabindex="-1" aria-pressed="false" aria-label="Pin 10"><span>10</span></button>
+            <button class="leg" type="button" data-pin="9" tabindex="-1" aria-pressed="false" aria-label="Pin 9"><span>9</span></button>
+            <button class="leg" type="button" data-pin="8" tabindex="-1" aria-pressed="false" aria-label="Pin 8"><span>8</span></button>
+            <button class="leg" type="button" data-pin="7" tabindex="-1" aria-pressed="false" aria-label="Pin 7"><span>7</span></button>
+            <button class="leg" type="button" data-pin="6" tabindex="-1" aria-pressed="false" aria-label="Pin 6"><span>6</span></button>
+            <button class="leg" type="button" data-pin="5" tabindex="-1" aria-pressed="false" aria-label="Pin 5"><span>5</span></button>
+            <button class="leg" type="button" data-pin="4" tabindex="-1" aria-pressed="false" aria-label="Pin 4"><span>4</span></button>
+            <button class="leg" type="button" data-pin="3" tabindex="-1" aria-pressed="false" aria-label="Pin 3"><span>3</span></button>
+            <button class="leg" type="button" data-pin="2" tabindex="-1" aria-pressed="false" aria-label="Pin 2"><span>2</span></button>
+            <button class="leg" type="button" data-pin="1" tabindex="-1" aria-pressed="false" aria-label="Pin 1"><span>1</span></button>
+            <button class="leg" type="button" data-pin="0" tabindex="-1" aria-pressed="false" aria-label="Pin 0"><span>0</span></button>
+        </div>
+        <div class="die">
+          <p class="now"><span id="state">Loading</span> <span>pc <b id="pc">80000000</b></span></p>
+          <dl class="registers">
+            <div><dt>x0</dt><dd id="r-zero">00000000</dd></div>
+            <div><dt>ra</dt><dd id="r-ra">00000000</dd></div>
+            <div><dt>sp</dt><dd id="r-sp">00000000</dd></div>
+            <div><dt>gp</dt><dd id="r-gp">00000000</dd></div>
+            <div><dt>tp</dt><dd id="r-tp">00000000</dd></div>
+            <div><dt>t0</dt><dd id="r-t0">00000000</dd></div>
+            <div><dt>t1</dt><dd id="r-t1">00000000</dd></div>
+            <div><dt>t2</dt><dd id="r-t2">00000000</dd></div>
+            <div><dt>s0</dt><dd id="r-s0">00000000</dd></div>
+            <div><dt>s1</dt><dd id="r-s1">00000000</dd></div>
+            <div><dt>a0</dt><dd id="r-a0">00000000</dd></div>
+            <div><dt>a1</dt><dd id="r-a1">00000000</dd></div>
+            <div><dt>a2</dt><dd id="r-a2">00000000</dd></div>
+            <div><dt>a3</dt><dd id="r-a3">00000000</dd></div>
+            <div><dt>a4</dt><dd id="r-a4">00000000</dd></div>
+            <div><dt>a5</dt><dd id="r-a5">00000000</dd></div>
+            <div><dt>a6</dt><dd id="r-a6">00000000</dd></div>
+            <div><dt>a7</dt><dd id="r-a7">00000000</dd></div>
+            <div><dt>s2</dt><dd id="r-s2">00000000</dd></div>
+            <div><dt>s3</dt><dd id="r-s3">00000000</dd></div>
+            <div><dt>s4</dt><dd id="r-s4">00000000</dd></div>
+            <div><dt>s5</dt><dd id="r-s5">00000000</dd></div>
+            <div><dt>s6</dt><dd id="r-s6">00000000</dd></div>
+            <div><dt>s7</dt><dd id="r-s7">00000000</dd></div>
+            <div><dt>s8</dt><dd id="r-s8">00000000</dd></div>
+            <div><dt>s9</dt><dd id="r-s9">00000000</dd></div>
+            <div><dt>s10</dt><dd id="r-s10">00000000</dd></div>
+            <div><dt>s11</dt><dd id="r-s11">00000000</dd></div>
+            <div><dt>t3</dt><dd id="r-t3">00000000</dd></div>
+            <div><dt>t4</dt><dd id="r-t4">00000000</dd></div>
+            <div><dt>t5</dt><dd id="r-t5">00000000</dd></div>
+            <div><dt>t6</dt><dd id="r-t6">00000000</dd></div>
+          </dl>
+        </div>
+        <div class="legs under" role="toolbar" aria-label="Pins 31 to 16, click an input to drive it high">
+            <button class="leg" type="button" data-pin="31" tabindex="-1" aria-pressed="false" aria-label="Pin 31"><span>31</span></button>
+            <button class="leg" type="button" data-pin="30" tabindex="-1" aria-pressed="false" aria-label="Pin 30"><span>30</span></button>
+            <button class="leg" type="button" data-pin="29" tabindex="-1" aria-pressed="false" aria-label="Pin 29"><span>29</span></button>
+            <button class="leg" type="button" data-pin="28" tabindex="-1" aria-pressed="false" aria-label="Pin 28"><span>28</span></button>
+            <button class="leg" type="button" data-pin="27" tabindex="-1" aria-pressed="false" aria-label="Pin 27"><span>27</span></button>
+            <button class="leg" type="button" data-pin="26" tabindex="-1" aria-pressed="false" aria-label="Pin 26"><span>26</span></button>
+            <button class="leg" type="button" data-pin="25" tabindex="-1" aria-pressed="false" aria-label="Pin 25"><span>25</span></button>
+            <button class="leg" type="button" data-pin="24" tabindex="-1" aria-pressed="false" aria-label="Pin 24"><span>24</span></button>
+            <button class="leg" type="button" data-pin="23" tabindex="-1" aria-pressed="false" aria-label="Pin 23"><span>23</span></button>
+            <button class="leg" type="button" data-pin="22" tabindex="-1" aria-pressed="false" aria-label="Pin 22"><span>22</span></button>
+            <button class="leg" type="button" data-pin="21" tabindex="-1" aria-pressed="false" aria-label="Pin 21"><span>21</span></button>
+            <button class="leg" type="button" data-pin="20" tabindex="-1" aria-pressed="false" aria-label="Pin 20"><span>20</span></button>
+            <button class="leg" type="button" data-pin="19" tabindex="-1" aria-pressed="false" aria-label="Pin 19"><span>19</span></button>
+            <button class="leg" type="button" data-pin="18" tabindex="-1" aria-pressed="false" aria-label="Pin 18"><span>18</span></button>
+            <button class="leg" type="button" data-pin="17" tabindex="-1" aria-pressed="false" aria-label="Pin 17"><span>17</span></button>
+            <button class="leg" type="button" data-pin="16" tabindex="-1" aria-pressed="false" aria-label="Pin 16"><span>16</span></button>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="buttons">
+        <button id="run" type="button" class="main">Run</button>
+        <button id="back" type="button">Step back</button>
+        <button id="step" type="button">Step</button>
+        <button id="restart" type="button">Restart</button>
+      </div>
+      <label class="slider"><span>Speed</span> <input id="speed" type="range" min="0" max="100" step="1" value="77"> <output id="pace" for="speed">40,000 ticks a second</output></label>
+      <label class="slider"><span>Time</span> <input id="time" type="range" min="0" max="1" step="1" value="0"> <output for="time">tick <span id="ticks">0</span></output></label>
+    </div>
+
+    <div class="code">
+      <div class="bar">
+        <label>Program
+          <select id="program">
+            <option value="" hidden>From a link</option>
+            <option value="hover" selected>Hovering kestrel</option>
+            <option value="beacon">Lamp with a dimmer button</option>
+            <option value="pulse">Timer and serial interrupts</option>
+            <option value="checksum">Checksum of a string</option>
+            <option value="banner">Boot message from macros</option>
+          </select>
+        </label>
+        <button id="share" type="button">Copy link</button>
+      </div>
+      <div class="editor">
+        <div class="lines" aria-hidden="true"><div id="gutter"></div></div>
+        <div class="page">
+          <div id="place" hidden></div>
+          <pre id="paint" aria-hidden="true"></pre>
+          <textarea id="source" aria-label="Assembly source" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off">{{hover.s}}
+</textarea>
+        </div>
+      </div>
+      <div class="made">
+        <pre id="note" role="status"></pre>
+        <button id="stop-here" type="button" hidden>Stop at line</button>
+      </div>
+    </div>
+
+    <figure class="scope">
+      <canvas id="trace" role="img" aria-label="Levels of pins 0 to 31 over the last ticks"></canvas>
+      <figcaption>Every pin over time, pin 0 at the top. The rows are scanned one after another, so the bird lies on its side in the trace.</figcaption>
+    </figure>
+
+    <div class="ports">
+      <form class="serial" id="send">
+        <h2>Serial port</h2>
+        <pre id="serial" tabindex="0" aria-label="Serial output"></pre>
+        <div class="line"><input id="typed" type="text" aria-label="Text for the serial port" placeholder="Type to the chip" autocomplete="off" maxlength="200"><button type="submit">Send</button></div>
+      </form>
+      <div class="memory">
+        <div class="line"><h2>Memory</h2><select id="section" aria-label="Part of memory"><option value="">Follow the program</option></select></div>
+        <pre id="memory" tabindex="0" aria-label="Memory in hexadecimal"></pre>
+      </div>
+    </div>
+  </section>
+  <noscript>
+    <p class="without">The playground needs JavaScript. This is what it looks like. Everything below works without it.</p>
+    <img src="board.webp" width="1246" height="815" alt="A hovering bird on a yellow LED matrix above a chip with its registers, next to the assembly program that draws it">
+  </noscript>
+
+  <div class="sheet">
+    <section>
+      <h2>Things to try</h2>
+      <dl class="tries">
+        <dt>Draw something else</dt>
+        <dd>The program begins with four pictures, sixteen dots wide. Change the digits and the matrix follows as soon as the text assembles.</dd>
+        <dt>See how the picture is made</dt>
+        <dd>Only one row of the matrix is ever lit. At 40,000 ticks a second the rows blur into a bird, at 100 you can follow them. <button type="button" data-try="slow">Slow down, or speed up again</button></dd>
+        <dt>Make it dive</dt>
+        <dd>The button pulls pin 24 high. The program looks at that pin before it draws, picks another picture and says so on the serial port. <button type="button" data-try="dive">Hold the button for a second</button></dd>
+        <dt>Go back</dt>
+        <dd>A run repeats tick for tick, your button presses included. Step back one instruction at a time, or drag Time to any earlier moment. <button type="button" data-try="back">Step back one instruction</button></dd>
+        <dt>Write your own</dt>
+        <dd>A program starts at <code>_start</code> and ends at <code>ebreak</code>. Copy link packs the whole source into the address, so you can send it to somebody. Nothing is uploaded.</dd>
+      </dl>
+    </section>
+
+    <section id="chip">
+      <h2>The chip</h2>
+      <div>
+        <p>A 32-bit RISC-V core in machine mode: RV32I with M for multiplication, A for atomics, C for compressed code, control registers and vectored interrupts. It runs one instruction per tick. All registers start at zero, so set <code>sp</code> before you use the stack.</p>
+        <table>
+          <caption>What answers at which address</caption>
+          <thead><tr><th scope="col">Address</th><th scope="col">Device</th><th scope="col">Use</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">0x02000000</th><td>Software interrupt</td><td>Bit 0 raises it</td></tr>
+            <tr><th scope="row">0x02004000</th><td>Alarm</td><td>64 bits. The timer interrupt is pending while the clock is at or past it</td></tr>
+            <tr><th scope="row">0x0200bff8</th><td>Clock</td><td>64 bits, one count per tick</td></tr>
+            <tr><th scope="row">0x10000000</th><td>Serial port</td><td>Store a byte to send it, load a byte to receive. +1 turns on the receive interrupt, bit 0 of +5 says that input is waiting</td></tr>
+            <tr><th scope="row">0x10010000</th><td>32 pins</td><td>+0 levels, +4 direction, +8 output, +12 set, +16 clear, +20 toggle, +24 to +36 interrupts on edges</td></tr>
+            <tr><th scope="row">0x10010040</th><td>PWM</td><td>+0 on, +4 period, +8 ticks high, +12 which pins</td></tr>
+            <tr><th scope="row">0x80000000</th><td>Memory</td><td>Your code, constants and data, up to 1 MiB in this page</td></tr>
+          </tbody>
+        </table>
+        <p>The assembler has labels, expressions, sections, <code>%hi</code> and <code>%lo</code>, macros with parameters, repeats and conditions. Comments start with <code>#</code>. The <a href="https://github.com/OneNoted/blood-kestrel/blob/main/docs/assembler.md">assembler guide</a> and the <a href="https://github.com/OneNoted/blood-kestrel/blob/main/docs/machine.md">register reference</a> have the details.</p>
+      </div>
+    </section>
+
+    <section id="command-line">
+      <h2>The same chip on the command line</h2>
+      <div>
+        <p>Kestrel is also a single program for the terminal. It assembles and runs a source file in one step.</p>
+        <pre class="session"><b>$ kestrel run examples/banner.s</b>
+BOOT 123...42
+breakpoint pc=0x800000f8 retired=68 a0=0x00000000</pre>
+        <h3>Test firmware without hardware</h3>
+        <p>A bench plan presses buttons at exact ticks and checks pins and serial output. The command fails when the firmware does something else, so it can run in CI. It writes waveforms for a VCD viewer such as GTKWave, and line and branch coverage as LCOV.</p>
+        <pre class="session"><b>$ cat examples/hover/dive.bench</b>
+limit 30000
+stop limit
+drive 12000,0x01000000,0x01000000
+seen 12000,"hovering\n"
+drive 20000,0x01000000,0
+uart "hovering\ndiving\nhovering\n"
+
+<b>$ kestrel bench examples/hover/hover.s examples/hover/dive.bench \
+    --lcov hover.info --misses</b>
+hovering
+diving
+hovering
+examples/hover/dive.bench: limit ticks=30000 retired=8916 events=3 pins=0x00020180
+total lines=51/51 edges=12/12 retired=8916
+examples/hover/hover.s lines=51/51 edges=12/12 retired=8916</pre>
+        <h3>Look inside</h3>
+        <p>The debugger takes a script or your typing: breakpoints, watchpoints on memory and devices, a call stack, a trace of the last 256 ticks, stack depth.</p>
+        <pre class="session"><b>break checksum</b>
+break at 0x80000020 &lt;checksum&gt;
+<b>continue</b>
+breakpoint at 0x80000020 &lt;checksum&gt; retired=4 ticks=4
+<b>finish</b>
+finish at 0x80000010 retired=108 ticks=108
+<b>regs a0</b>
+a0=0xedebea4a</pre>
+        <h3>Link C</h3>
+        <p>Objects and archives from Clang link with assembly into one image. A small board file gives the sizes of flash and RAM, and the linker refuses a program that does not fit. The result can be ELF, Intel HEX, S-records or bare bytes, and C lines show up in the debugger and in coverage.</p>
+      </div>
+    </section>
+
+    <section>
+      <h2>Checked against LLVM</h2>
+      <p>Kestrel and LLVM encode and decode the same 1,555 instructions and have to agree both ways. Kestrel and LLD link the same 18 programs, once from objects and once from archives, to identical bytes. Line tables are compared with llvm-dwarfdump, Intel HEX and S-records with GNU objcopy.</p>
+    </section>
+
+    <section id="install">
+      <h2>Install</h2>
+      <div>
+        <p>The <a href="https://github.com/OneNoted/blood-kestrel/releases/latest">latest release</a> has programs for Linux on x86-64 and ARM, and for macOS on Apple silicon. Each archive holds one file that needs nothing else.</p>
+        <pre class="session"><b>$ curl -L https://github.com/OneNoted/blood-kestrel/releases/latest/download/\
+kestrel-linux-x86_64.tar.gz | tar xz</b>
+<b>$ kestrel/kestrel --help</b></pre>
+        <p>To build it yourself you need <a href="https://blood-lang.org">Blood</a> and Clang.</p>
+        <pre class="session"><b>$ git clone https://github.com/OneNoted/blood-kestrel</b>
+<b>$ cd blood-kestrel</b>
+<b>$ mkdir -p build &amp;&amp; blood build -o build/kestrel</b>
+<b>$ build/kestrel run examples/banner.s</b></pre>
+      </div>
+    </section>
+
+    <section>
+      <h2>How this page works</h2>
+      <p>Kestrel is written in Blood, a young systems language. Its core is not allowed to touch files, the network or the clock, and the compiler enforces that, so the same code runs in the terminal and here as WebAssembly. Each call hands the module a whole machine as bytes and gets the next one back. Going back in time means keeping a few of the old ones.</p>
+    </section>
+
+    <section>
+      <h2>Limits</h2>
+      <ul>
+        <li>Integer code only. There is no floating point and no 64-bit RISC-V.</li>
+        <li>One instruction takes one tick. Pipelines, caches and flash wait states are not modelled, so tick counts say nothing about the speed of a real part.</li>
+        <li>The devices are Kestrel’s own. Firmware for a real microcontroller needs that chip’s addresses.</li>
+        <li>It runs bare firmware in machine mode, not Linux and not programs that expect system calls.</li>
+        <li>The linker takes board files, not linker scripts, and does not shorten code by relaxation.</li>
+        <li>Blood is pre-alpha, and so is what is built with it.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Close relatives</h2>
+      <ul>
+        <li><a href="https://onenoted.github.io/blood-firefly/">Firefly</a> is a whole 16-bit computer with its own instruction set.</li>
+        <li><a href="https://onenoted.github.io/blood-strata/">Strata</a> keeps sensor readings on NOR flash through power cuts, the kind of code Kestrel’s chip would run.</li>
+        <li><a href="https://onenoted.github.io/blood-hearth/">Hearth</a> does for WebAssembly modules what this page does for RISC-V.</li>
+      </ul>
+    </section>
+  </div>
+</main>
+<footer>
+  <a href="https://github.com/OneNoted/blood-kestrel">Source code</a>
+  <a href="https://github.com/OneNoted/blood-kestrel/tree/main/docs">Documentation</a>
+  <a href="https://github.com/OneNoted/blood-kestrel/releases/latest">Download</a>
+  <a href="https://github.com/OneNoted/blood-transfusions-boogaloo">All projects of the collection</a>
+</footer>
+</body>
+</html>

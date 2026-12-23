@@ -17,12 +17,9 @@ run = "blood test"
 description = "Build the program into build/kestrel"
 run = ["mkdir -p build", "blood build -o build/kestrel"]
 
-[tasks.wasm]
-description = "Build the browser library into build/kestrel.wasm"
-run = [
-  "mkdir -p build",
-  "blood build kestrel.web --target wasm32-unknown-unknown --emit cdylib --opt z -o build/kestrel.wasm",
-]
+[tasks.site]
+description = "Build the page with its WebAssembly library into build/site"
+run = "sh site/build.sh"
 
 [tasks.oracle]
 description = "Compare with LLVM, LLD and GNU objcopy"
