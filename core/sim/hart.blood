@@ -1,0 +1,167 @@
+namespace sim
+
+priv const INTERRUPTS_ENABLED: u32 = 0x08
+priv const PREVIOUSLY_ENABLED: u32 = 0x80
+priv const MACHINE_MODE: u32 = 0x1800
+priv const SOFTWARE_PENDING: u32 = 0x008
+priv const TIMER_PENDING: u32 = 0x080
+priv const EXTERNAL_PENDING: u32 = 0x800
+
+@derive(Copy)
+pub struct Hart {
+    pub id: u32 = 0
+    pub pc: u32
+    pub registers: [u32; 32] = [0; 32]
+    pub reservation: Option<u32> = .None
+    pub is_waiting: bool = false
+    pub retired: u64 = 0
+    pub software_interrupt: bool = false
+    pub timer_compare: u64 = 0xffff_ffff_ffff_ffff
+    pub status: u32 = MACHINE_MODE
+    pub enable: u32 = 0
+    pub vector: Option<u32> = .None
+    pub scratch: u32 = 0
+    pub exception_pc: u32 = 0
+    pub cause: u32 = 0
+    pub value: u32 = 0
+    pub cycles: u64 = 0
+    pub instructions: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum AccessKind { Read, Write, Exchange { old: u64 } }
+
+@derive(Copy)
+pub struct Access {
+    pub address: u32
+    pub width: rv.Width
+    pub value: u64
+    pub kind: AccessKind
+}
+
+@derive(Copy)
+pub struct Retired {
+    pub instruction: rv.Instruction
+    pub raw: u32
+    pub size: u32
+    pub is_taken: bool = false
+    pub access: Option<Access> = .None
+}
+
+@derive(Copy)
+pub enum Tick { Idle, Trapped { cause: u32, value: u32 }, Retired(Retired) }
+
+pub fn Tick.access(tick: Tick) -> Option<Access> { if tick is .Retired(r) { r.access } else { .None } }
+
+pub fn Access.is_write(a: Access) -> bool { a.kind != .Read }
+
+pub fn Access.overlaps(a: Access, address: u32, size: u32) -> bool {
+    a.address.to_u64() < address.to_u64() + size.to_u64() && address.to_u64() < a.address.to_u64() + a.width.bytes().to_u64()
+}
+
+pub fn Hart.read(hart: Hart, r: rv.Reg) -> u32 { hart.registers[r.to_u64()] }
+
+pub fn Hart.write(mut hart: Hart, r: rv.Reg, value: u32) {
+    if r != rv.ZERO { hart.registers[r.to_u64()] = value }
+}
+
+pub fn Hart.pending(hart: Hart, bus: Bus) -> u32 {
+    let bits: u32 = 0
+    if bus.has_external_interrupt() { bits |= EXTERNAL_PENDING }
+    if hart.software_interrupt { bits |= SOFTWARE_PENDING }
+    if bus.time >= hart.timer_compare { bits |= TIMER_PENDING }
+    bits
+}
+
+pub fn Hart.read_csr(hart: Hart, bus: Bus, csr: u32) -> Option<u32> {
+    match csr {
+        0x300 => .Some(hart.status),
+        0x301 => .Some(if bus.memory.is_compact { 0x4000_1105 } else { 0x4000_1101 }),
+        0x304 => .Some(hart.enable),
+        0x305 => .Some(hart.vector ?? 0),
+        0x340 => .Some(hart.scratch),
+        0x341 => .Some(hart.exception_pc),
+        0x342 => .Some(hart.cause),
+        0x343 => .Some(hart.value),
+        0x344 => .Some(hart.pending(bus)),
+        0xb00 | 0xc00 => .Some(half_of(hart.cycles, false)),
+        0xb80 | 0xc80 => .Some(half_of(hart.cycles, true)),
+        0xb02 | 0xc02 => .Some(half_of(hart.instructions, false)),
+        0xb82 | 0xc82 => .Some(half_of(hart.instructions, true)),
+        0xc01 => .Some(half_of(bus.time, false)),
+        0xc81 => .Some(half_of(bus.time, true)),
+        0xf11 | 0xf12 | 0xf13 => .Some(0),
+        0xf14 => .Some(hart.id),
+        _ => .None,
+    }
+}
+
+pub fn Hart.write_csr(mut hart: Hart, bus: Bus, csr: u32, value: u32) -> bool {
+    match csr {
+        0x300 => hart.status = MACHINE_MODE | (value & (INTERRUPTS_ENABLED | PREVIOUSLY_ENABLED)),
+        0x301 | 0x344 => (),
+        0x304 => hart.enable = value & (SOFTWARE_PENDING | TIMER_PENDING | EXTERNAL_PENDING),
+        0x305 => hart.vector = .Some(value & ~2),
+        0x340 => hart.scratch = value,
+        0x341 => hart.exception_pc = value & ~(bus.memory.instruction_size() - 1),
+        0x342 => hart.cause = value,
+        0x343 => hart.value = value,
+        0xb00 => hart.cycles = with_half(hart.cycles, false, value),
+        0xb80 => hart.cycles = with_half(hart.cycles, true, value),
+        0xb02 => hart.instructions = with_half(hart.instructions, false, value),
+        0xb82 => hart.instructions = with_half(hart.instructions, true, value),
+        _ => return false,
+    }
+    true
+}
+
+pub fn Hart.trap(mut hart: Hart, vector: u32, cause: Cause, value: u32) {
+    hart.reservation = .None
+    hart.exception_pc = hart.pc
+    hart.cause = cause.number()
+    hart.value = value
+    hart.status = MACHINE_MODE | ((hart.status & INTERRUPTS_ENABLED) << 4)
+    let is_interrupt = cause is .SoftwareInterrupt | .TimerInterrupt | .ExternalInterrupt
+    let offset = if is_interrupt && vector & 3 == 1 { 4 * (hart.cause & 0xff) } else { 0 }
+    hart.pc = (vector & ~3).wrapping_add(offset)
+}
+
+pub fn Hart.leave_trap(mut hart: Hart) -> u32 {
+    hart.status = MACHINE_MODE | PREVIOUSLY_ENABLED | ((hart.status & PREVIOUSLY_ENABLED) >> 4)
+    hart.exception_pc
+}
+
+priv fn Hart.next_interrupt(mut hart: Hart, bus: Bus) -> Option<Cause> {
+    let ready = hart.pending(bus) & hart.enable
+    if ready == 0 { return .None }
+    hart.is_waiting = false
+    if hart.status & INTERRUPTS_ENABLED == 0 { return .None }
+    if ready & EXTERNAL_PENDING != 0 { return .Some(.ExternalInterrupt) }
+    if ready & SOFTWARE_PENDING != 0 { return .Some(.SoftwareInterrupt) }
+    .Some(.TimerInterrupt)
+}
+
+pub fn Hart.tick(mut hart: Hart, mut bus: Bus) -> Tick fails { Fault } {
+    if hart.next_interrupt(bus) is .Some(cause) {
+        let vector = hart.vector ?? fail Fault { cause, value: 0, why: "interrupt without a handler" }
+        hart.trap(vector, cause, 0)
+        hart.cycles = hart.cycles.wrapping_add(1)
+        bus.advance()
+        return .Trapped { cause: hart.cause, value: 0 }
+    }
+    if hart.is_waiting {
+        hart.cycles = hart.cycles.wrapping_add(1)
+        bus.advance()
+        return .Idle
+    }
+    try { .Retired(hart.step(mut bus)?) } catch {
+        Fault { cause, value, why } => {
+            let handler: Option<u32> = if cause == .Breakpoint { .None } else { hart.vector }
+            let vector = handler ?? fail Fault { cause, value, why: why.clone() }
+            hart.trap(vector, cause, value)
+            hart.cycles = hart.cycles.wrapping_add(1)
+            bus.advance()
+            .Trapped { cause: hart.cause, value }
+        },
+    }
+}

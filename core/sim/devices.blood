@@ -1,0 +1,241 @@
+namespace sim
+
+priv const MAX_SERIAL: u64 = 1_048_576
+priv const GPIO_SIZE: u32 = 64
+priv const PWM_SIZE: u32 = 32
+
+pub struct Uart {
+    pub received: Vec<u8> = []
+    pub taken: u64 = 0
+    pub sent: Vec<u8> = []
+    pub interrupts: bool = false
+}
+
+@derive(Copy)
+pub struct Gpio {
+    pub external: u32 = 0
+    pub direction: u32 = 0
+    pub output: u32 = 0
+    pub rising: u32 = 0
+    pub falling: u32 = 0
+    pub pending: u32 = 0
+    pub enable: u32 = 0
+}
+
+@derive(Copy)
+pub struct Pulse {
+    pub mask: u32 = 0
+    pub period: u32 = 1
+    pub duty: u32 = 0
+}
+
+@derive(Copy, Eq)
+pub enum PwmState { Off, Armed, Running }
+
+@derive(Copy)
+pub struct Pwm {
+    pub state: PwmState = .Off
+    pub staged: Pulse = Pulse {}
+    pub live: Pulse = Pulse {}
+    pub phase: u32 = 0
+}
+
+pub struct Bus {
+    pub memory: Memory
+    pub uart: Uart = Uart {}
+    pub gpio: Gpio = Gpio {}
+    pub pwm: Pwm = Pwm {}
+    pub time: u64 = 0
+}
+
+pub struct SerialOverflow { pub limit: u64 }
+
+pub fn Uart.has_input(u: Uart) -> bool { u.taken < u.received.len() }
+
+pub fn Uart.receive(mut u: Uart, bytes: [u8]) fails { SerialOverflow } {
+    if u.received.len() - u.taken + bytes.len() > MAX_SERIAL { fail SerialOverflow { limit: MAX_SERIAL } }
+    u.received.consume(u.taken)
+    u.taken = 0
+    u.received.push_bytes(bytes)
+}
+
+priv fn Uart.read(mut u: Uart, offset: u32) -> Option<u32> {
+    match offset {
+        0 => {
+            if !u.has_input() { return .Some(0) }
+            u.taken += 1
+            .Some(u.received[u.taken - 1].to_u32())
+        },
+        1 => .Some(bit(u.interrupts)),
+        5 => .Some(0x60 | bit(u.has_input())),
+        _ => .None,
+    }
+}
+
+priv fn bit(set: bool) -> u32 { if set { 1 } else { 0 } }
+
+pub fn Pwm.is_high(p: Pwm) -> bool { p.state == .Running && p.phase < p.live.duty }
+
+priv fn Pwm.drive(p: Pwm, output: u32) -> u32 {
+    if p.state != .Running { return output }
+    if p.is_high() { output | p.live.mask } else { output & ~p.live.mask }
+}
+
+pub fn Bus.pins(bus: Bus) -> u32 {
+    let g = bus.gpio
+    (g.external & ~g.direction) | (bus.pwm.drive(g.output) & g.direction)
+}
+
+pub fn Bus.has_external_interrupt(bus: Bus) -> bool {
+    (bus.uart.interrupts && bus.uart.has_input()) || bus.gpio.enable & bus.gpio.pending != 0
+}
+
+priv fn Bus.latch_edges(mut bus: Bus, before: u32) {
+    let after = bus.pins()
+    bus.gpio.pending |= (after & ~before & bus.gpio.rising) | (before & ~after & bus.gpio.falling)
+}
+
+pub fn Bus.drive(mut bus: Bus, mask: u32, value: u32) {
+    let before = bus.pins()
+    bus.gpio.external = (bus.gpio.external & ~mask) | (value & mask)
+    bus.latch_edges(before)
+}
+
+pub fn Bus.advance(mut bus: Bus) {
+    bus.time = bus.time.wrapping_add(1)
+    if bus.pwm.state == .Off { return }
+    let before = bus.pins()
+    bus.pwm.phase += 1
+    if bus.pwm.state == .Armed || bus.pwm.phase >= bus.pwm.live.period {
+        bus.pwm = Pwm { state: .Running, live: bus.pwm.staged, staged: bus.pwm.staged, phase: 0 }
+    }
+    bus.latch_edges(before)
+}
+
+pub fn Bus.read_gpio(bus: Bus, offset: u32) -> Option<u32> {
+    let g = bus.gpio
+    match offset {
+        0 => .Some(bus.pins()),
+        4 => .Some(g.direction),
+        8 => .Some(g.output),
+        24 => .Some(g.rising),
+        28 => .Some(g.falling),
+        32 => .Some(g.pending),
+        36 => .Some(g.enable),
+        40 => .Some(g.external),
+        _ => .None,
+    }
+}
+
+pub fn Bus.write_gpio(mut bus: Bus, offset: u32, value: u32) -> bool {
+    let before = bus.pins()
+    match offset {
+        4 => bus.gpio.direction = value,
+        8 => bus.gpio.output = value,
+        12 => bus.gpio.output |= value,
+        16 => bus.gpio.output &= ~value,
+        20 => bus.gpio.output ^= value,
+        24 => bus.gpio.rising = value,
+        28 => bus.gpio.falling = value,
+        32 => bus.gpio.pending &= ~value,
+        36 => bus.gpio.enable = value,
+        _ => return false,
+    }
+    bus.latch_edges(before)
+    true
+}
+
+pub fn Pwm.read(p: Pwm, offset: u32) -> Option<u32> {
+    match offset {
+        0 => .Some(bit(p.state != .Off)),
+        4 => .Some(p.staged.period),
+        8 => .Some(p.staged.duty),
+        12 => .Some(p.staged.mask),
+        16 => .Some(p.phase),
+        20 => .Some(p.live.period),
+        24 => .Some(p.live.duty),
+        28 => .Some(p.live.mask),
+        _ => .None,
+    }
+}
+
+pub fn Bus.write_pwm(mut bus: Bus, offset: u32, value: u32) -> bool {
+    match offset {
+        0 if value & 1 != 0 => {
+            if bus.pwm.state == .Off { bus.pwm.state = .Armed }
+        },
+        0 => {
+            let before = bus.pins()
+            bus.pwm.state = .Off
+            bus.pwm.phase = 0
+            bus.latch_edges(before)
+        },
+        4 if value != 0 => bus.pwm.staged.period = value,
+        8 => bus.pwm.staged.duty = value,
+        12 => bus.pwm.staged.mask = value,
+        _ => return false,
+    }
+    true
+}
+
+priv enum Device { SoftwareInterrupt, Compare { is_high: bool }, Time { is_high: bool }, Uart(u32), Gpio(u32), Pwm(u32) }
+
+priv fn Device.at(address: u32, width: rv.Width) -> Option<Device> {
+    if address >= board.UART && address < board.UART + 8 && width == .Byte { return .Some(.Uart(address - board.UART)) }
+    if width != .Word || address % 4 != 0 { return .None }
+    if address == board.SOFTWARE_INTERRUPT { return .Some(.SoftwareInterrupt) }
+    if address & ~4 == board.TIMER_COMPARE { return .Some(.Compare { is_high: address & 4 != 0 }) }
+    if address == board.TIMER || address == board.TIMER + 4 { return .Some(.Time { is_high: address != board.TIMER }) }
+    if address >= board.GPIO && address < board.GPIO + GPIO_SIZE { return .Some(.Gpio(address - board.GPIO)) }
+    if address >= board.PWM && address < board.PWM + PWM_SIZE { return .Some(.Pwm(address - board.PWM)) }
+    .None
+}
+
+priv fn half_of(value: u64, is_high: bool) -> u32 { if is_high { (value >> 32).to_u32() } else { value.to_u32() } }
+
+priv fn with_half(value: u64, is_high: bool, half: u32) -> u64 {
+    if is_high { (value & 0xffff_ffff) | (half.to_u64() << 32) } else { (value & 0xffff_ffff_0000_0000) | half.to_u64() }
+}
+
+pub fn Hart.load(hart: Hart, mut bus: Bus, address: u32, width: rv.Width) -> u32 fails { Fault } {
+    let .Some(device) = Device.at(address, width) else { return bus.memory.read(address, width)?.to_u32() }
+    let value: Option<u32> = match device {
+        .SoftwareInterrupt => .Some(bit(hart.software_interrupt)),
+        .Compare { is_high } => .Some(half_of(hart.timer_compare, is_high)),
+        .Time { is_high } => .Some(half_of(bus.time, is_high)),
+        .Uart(offset) => bus.uart.read(offset),
+        .Gpio(offset) => bus.read_gpio(offset),
+        .Pwm(offset) => bus.pwm.read(offset),
+    }
+    value ?? fail Fault { cause: .LoadAccess, value: address, why: "unreadable device register" }
+}
+
+pub fn Hart.store(mut hart: Hart, mut bus: Bus, address: u32, width: rv.Width, value: u32) fails { Fault } {
+    let .Some(device) = Device.at(address, width) else { return bus.memory.write(address, width, value.to_u64())? }
+    let accepted = match device {
+        .SoftwareInterrupt => {
+            hart.software_interrupt = value & 1 != 0
+            true
+        },
+        .Compare { is_high } => {
+            hart.timer_compare = with_half(hart.timer_compare, is_high, value)
+            true
+        },
+        .Time { is_high } => {
+            bus.time = with_half(bus.time, is_high, value)
+            true
+        },
+        .Uart(0) => {
+            bus.uart.sent.push(value.to_u8())
+            bus.uart.sent.len() <= MAX_SERIAL
+        },
+        .Uart(1) => {
+            bus.uart.interrupts = value & 1 != 0
+            true
+        },
+        .Uart(_) => false,
+        .Gpio(offset) => bus.write_gpio(offset, value),
+        .Pwm(offset) => bus.write_pwm(offset, value),
+    }
+    if !accepted { fail Fault { cause: .StoreAccess, value: address, why: "unwritable device register" } }
+}

@@ -1,0 +1,142 @@
+namespace debug
+
+priv const MAX_FRAMES: u64 = 256
+pub const MAX_HISTORY: u64 = 256
+
+@derive(Copy)
+pub struct Frame {
+    pub caller: u32
+    pub target: u32
+    pub successor: Option<u32>
+}
+
+pub struct CallStack {
+    pub frames: Vec<Frame> = []
+    pub is_lost: bool = false
+}
+
+@derive(Copy)
+pub struct Event {
+    pub number: u64
+    pub pc: u32
+    pub next: u32
+    pub tick: sim.Tick
+    pub result: Option<(rv.Reg, u64)>
+}
+
+@derive(Copy)
+priv struct Origin {
+    depth: u64
+    location: Option<dwarf.Location>
+    skips_breakpoint: bool
+}
+
+priv struct Arrival {
+    stop: Stop
+    reason: str
+}
+
+priv fn CallStack.push(mut c: CallStack, frame: Frame) {
+    if c.frames.len() >= MAX_FRAMES { c.is_lost = true } else { c.frames.push(frame) }
+}
+
+priv fn CallStack.follow(mut c: CallStack, pc: u32, next: u32, tick: sim.Tick) {
+    if c.is_lost { return }
+    let done = match tick {
+        .Idle => return,
+        .Trapped { .. } => return c.push(Frame { caller: pc, target: next, successor: .None }),
+        .Retired(done) => done,
+    }
+    let is_call = match done.instruction { .Jal { rd, .. } | .Jalr { rd, .. } => rd.is_link(), _ => false }
+    if is_call { return c.push(Frame { caller: pc, target: next, successor: .Some(pc.wrapping_add(done.size)) }) }
+    if c.frames.is_empty() { return }
+    let returns = match c.frames[c.frames.len() - 1].successor {
+        .None => done.instruction is .MachineReturn,
+        .Some(successor) => successor == next && done.instruction is .Jalr { rd, .. } && rd == rv.ZERO,
+    }
+    if returns { c.frames.truncate(c.frames.len() - 1) }
+}
+
+priv fn Session.pause(mut s: Session, arrival: Arrival) -> str {
+    s.stop = arrival.stop
+    "${arrival.reason} at ${s.name(s.machine.hart.pc)} retired=${s.machine.hart.retired} ticks=${s.ticks}"
+}
+
+priv fn Session.arrival(mut s: Session, until: Until, target: Option<u32>, origin: Origin, has_moved: bool) -> Option<Arrival> {
+    let pc = s.machine.hart.pc
+    if (has_moved || !origin.skips_breakpoint) && s.breakpoints.contains(pc) {
+        s.skips_breakpoint = true
+        return .Some(Arrival { stop: .Breakpoint, reason: "breakpoint" })
+    }
+    if target == .Some(pc) { return .Some(Arrival { stop: .Target, reason: "reached target" }) }
+    if until is .Pins(pins) && s.machine.bus.pins() & pins.mask == pins.value {
+        return .Some(Arrival { stop: .Pins, reason: "pins=${rv.hex(s.machine.bus.pins())}" })
+    }
+    if !has_moved { return .None }
+    if until is .Line && s.lines.find(pc) is .Some(here) {
+        let is_same = origin.location is .Some(start) && s.lines.is_same_line(start, here)
+        if !is_same { return .Some(Arrival { stop: .StepLine, reason: s.lines.describe(here) }) }
+    }
+    if !(until is .Next | .Return) { return .None }
+    if s.calls.is_lost { return .Some(Arrival { stop: .Overflow, reason: "call history exceeded $MAX_FRAMES frames" }) }
+    let depth = s.calls.frames.len()
+    if depth < origin.depth || (until is .Next && depth == origin.depth) {
+        let stop: Stop = if until is .Next { .Next } else { .Finish }
+        return .Some(Arrival { stop, reason: stop.name() })
+    }
+    .None
+}
+
+pub fn Session.resume(mut s: Session, until: Until, ticks: u32) -> str fails { script.Error } {
+    if until is .Next | .Return && s.calls.is_lost { fail script.bad("call history exceeded $MAX_FRAMES frames") }
+    if until is .Return && s.calls.frames.is_empty() { fail script.bad("no active call or trap") }
+    if until is .Line { s.require_lines()? }
+    let target: Option<u32> = .None
+    if until is .Place(place) {
+        let address = s.resolve(place)?
+        s.require_code(address)?
+        target = .Some(address)
+    }
+    let origin = Origin {
+        depth: s.calls.frames.len(), location: s.lines.find(s.machine.hart.pc)
+        skips_breakpoint: s.skips_breakpoint || until is .Steps | .Next | .Return | .Line
+    }
+    s.skips_breakpoint = false
+    for i in 0..=ticks {
+        if s.arrival(until, target, origin, i > 0) is .Some(arrival) { return s.pause(arrival) }
+        if i == ticks { break }
+        if s.advance() is .Some(arrival) { return s.pause(arrival) }
+    }
+    s.pause(if until is .Steps { Arrival { stop: .Step, reason: "step" } } else { Arrival { stop: .Limit, reason: "tick limit" } })
+}
+
+priv fn Session.advance(mut s: Session) -> Option<Arrival> {
+    let pc = s.machine.hart.pc
+    let tick = s.machine.tick() catch {
+        sim.Fault { cause: .Breakpoint, .. } => return .Some(Arrival { stop: .Ebreak, reason: "ebreak" }),
+        fault => return .Some(Arrival { stop: .Fault, reason: "$fault" }),
+    }
+    let next = s.machine.hart.pc
+    s.ticks += 1
+    s.calls.follow(pc, next, tick)
+    if s.stack is .Some(meter) { s.stack = .Some(meter.observe(s.machine.hart.read(rv.SP), pc, tick.access())) }
+    if s.history.len() == MAX_HISTORY { let _ = s.history.pop_front() }
+    s.history.push_back(Event { number: s.ticks, pc, next, tick, result: s.result_of(tick) })
+    if s.is_profiling { s.profile.count(pc, tick) }
+    if tick.access() is .Some(access) {
+        for watch in s.watches {
+            if watch.sees(access) { return .Some(Arrival { stop: .Watch, reason: "watch ${describe_access(access)} from ${s.name(pc)}" }) }
+        }
+    }
+    .None
+}
+
+priv fn Session.result_of(s: Session, tick: sim.Tick) -> Option<(rv.Reg, u64)> {
+    let .Retired(done) = tick else { return .None }
+    let .Some(rd) = done.instruction.destination() else { return .None }
+    let low = s.machine.hart.read(rd).to_u64()
+    if done.access is .Some(access) && access.width == .Double {
+        return .Some((rd, low | (s.machine.hart.registers[rd.to_u64() + 1].to_u64() << 32)))
+    }
+    .Some((rd, low))
+}

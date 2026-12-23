@@ -1,0 +1,58 @@
+namespace bench
+
+@derive(Copy)
+pub struct Summary {
+    pub ending: Ending
+    pub ticks: u32
+    pub retired: u64
+    pub events: u64
+    pub pins: u32
+}
+
+impl std.Show for Summary {
+    fn show(s: Summary, mut out: str) {
+        out.push("${s.ending.name()} ticks=${s.ticks} retired=${s.retired} events=${s.events} pins=${rv.hex(s.pins)}")
+    }
+}
+
+priv fn Action.perform(action: Action, mut m: sim.Machine) fails { script.Error } {
+    match action {
+        .Drive(pins) => m.bus.drive(pins.mask, pins.value),
+        .Check(pins) => pins.expect(m.bus.pins())?,
+        .Send(bytes) => m.bus.uart.receive(bytes) catch { _ => fail script.bad("too much serial input") },
+        .Seen(bytes) => expect_serial(m.bus.uart.sent, bytes)?,
+    }
+}
+
+pub fn Plan.run(
+    plan: Plan, mut m: sim.Machine, sample: (sim.Machine, u32) -> () fails E, count: (u32, sim.Tick) -> (),
+) -> Summary fails { script.Error, E } {
+    let next: u64 = 0
+    let tick: u32 = 0
+    let ending: Ending = .Limit
+    loop {
+        while next < plan.events.len() && plan.events[next].tick == tick {
+            let event = plan.events[next]
+            event.action.perform(mut m) catch { e => fail script.bad("tick $tick: ${e.message}").on_line(event.line) }
+            next += 1
+        }
+        sample(m, tick)?
+        if tick == plan.limit { break }
+        let pc = m.hart.pc
+        let done = m.tick() catch {
+            sim.Fault { cause: .Breakpoint, .. } => {
+                ending = .Breakpoint
+                break
+            },
+            fault => fail script.bad("tick $tick: ${m.report(.Fault(fault))}"),
+        }
+        count(pc, done)
+        tick += 1
+    }
+    if ending != plan.ending {
+        fail script.bad("tick $tick: expected ${plan.ending.name()}, got ${ending.name()} at ${rv.hex(m.hart.pc)}")
+    }
+    if next < plan.events.len() { fail script.bad("stopped before this event").on_line(plan.events[next].line) }
+    if plan.transcript is .Some(expected) { expect_serial(m.bus.uart.sent, expected)? }
+    Summary { ending, ticks: tick, retired: m.hart.retired, events: next, pins: m.bus.pins() }
+}

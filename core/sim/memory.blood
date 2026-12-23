@@ -1,0 +1,114 @@
+namespace sim
+
+@derive(Copy, Eq)
+pub enum Permission { Fetch, Load, Store }
+
+pub struct Region {
+    pub address: u32
+    pub flags: u32
+    pub data: Vec<u8>
+}
+
+pub struct Memory {
+    pub regions: Vec<Region> = []
+    pub is_compact: bool = false
+}
+
+@derive(Copy)
+pub struct Fetched {
+    pub raw: u32
+    pub size: u32
+    pub instruction: Option<rv.Instruction>
+}
+
+priv fn Permission.flag(p: Permission) -> u32 {
+    match p { .Fetch => elf.SEGMENT_EXECUTE, .Load => elf.SEGMENT_READ, .Store => elf.SEGMENT_WRITE }
+}
+
+priv fn Permission.refuse(p: Permission, address: u32, why: str) -> Fault {
+    let cause: Cause = match p { .Fetch => .FetchAccess, .Load => .LoadAccess, .Store => .StoreAccess }
+    Fault { cause, value: address, why: why.clone() }
+}
+
+pub fn Memory.locate(m: Memory, address: u32, width: rv.Width, want: Permission) -> (u64, u64) fails { Fault } {
+    let size = width.bytes()
+    if address % size != 0 {
+        let cause: Cause = match want { .Fetch => .FetchMisaligned, .Load => .LoadMisaligned, .Store => .StoreMisaligned }
+        fail Fault { cause, value: address, why: "misaligned access" }
+    }
+    for i in 0..m.regions.len() {
+        let r = m.regions[i]
+        if address < r.address { continue }
+        let at = (address - r.address).to_u64()
+        if at >= r.data.len() { continue }
+        if r.flags & want.flag() == 0 { fail want.refuse(address, "permission denied") }
+        if size.to_u64() > r.data.len() - at { fail want.refuse(address, "access crosses a segment boundary") }
+        return (i, at)
+    }
+    fail want.refuse(address, "unmapped address")
+}
+
+pub fn Memory.read_as(m: Memory, address: u32, width: rv.Width, want: Permission) -> u64 fails { Fault } {
+    let (home, at) = m.locate(address, width, want)?
+    let data = m.regions[home].data.view_of()
+    match width {
+        .Byte => data[at].to_u64(),
+        .Half => std.bytes.load_u16_le(data, at).to_u64(),
+        .Word => std.bytes.load_u32_le(data, at).to_u64(),
+        .Double => std.bytes.load_u64_le(data, at),
+    }
+}
+
+pub fn Memory.read(m: Memory, address: u32, width: rv.Width) -> u64 fails { Fault } { m.read_as(address, width, .Load)? }
+
+pub fn Memory.write(mut m: Memory, address: u32, width: rv.Width, value: u64) fails { Fault } {
+    let (home, at) = m.locate(address, width, .Store)?
+    match width {
+        .Byte => m.regions[home].data[at] = value.to_u8(),
+        .Half => m.regions[home].data.put_u16_le(at, value.to_u16()),
+        .Word => m.regions[home].data.put_u32_le(at, value.to_u32()),
+        .Double => m.regions[home].data.put_u64_le(at, value),
+    }
+}
+
+pub fn Memory.fetch(m: Memory, pc: u32) -> Fetched fails { Fault } {
+    if !m.is_compact {
+        let raw = m.read_as(pc, .Word, .Fetch)?.to_u32()
+        return Fetched { raw, size: 4, instruction: rv.Instruction.decode(raw) }
+    }
+    let half = m.read_as(pc, .Half, .Fetch)?.to_u32()
+    if half & 3 != 3 {
+        let instruction: Option<rv.Instruction> = match rv.Compact.decode(half.to_u16()) {
+            .Some(c) => .Some(c.expand()),
+            .None => .None,
+        }
+        return Fetched { raw: half, size: 2, instruction }
+    }
+    let raw = half | (m.read_as(pc.wrapping_add(2), .Half, .Fetch)?.to_u32() << 16)
+    Fetched { raw, size: 4, instruction: rv.Instruction.decode(raw) }
+}
+
+pub fn Memory.instruction_size(m: Memory) -> u32 { if m.is_compact { 2 } else { 4 } }
+
+pub fn Memory.load(file: elf.File) -> Memory fails { elf.Error } {
+    if file.kind != .Executable || file.flags > elf.COMPACT_CODE { fail .Unsupported { what: "file, expected a static RV32 executable" } }
+    let memory = Memory { is_compact: file.is_compact() }
+    let total: u64 = 0
+    for s in file.segments()? {
+        if s.memory_size == 0 { continue }
+        if board.overlaps_device(s.address, s.memory_size) { fail .Unsupported { what: "segment on top of the devices" } }
+        for r in memory.regions {
+            let start = s.address.to_u64()
+            if r.address.to_u64() < start + s.memory_size && start < r.address.to_u64() + r.data.len() {
+                fail .Malformed { what: "overlapping segments" }
+            }
+        }
+        total += s.memory_size
+        if total > board.MAX_SIZE { fail .Unsupported { what: "program above 16 MiB" } }
+        let data = file.bytes.slice(s.offset, s.offset + s.file_size)
+        data.resize_u8(s.memory_size, 0)
+        memory.regions.push(Region { address: s.address, flags: s.flags, data })
+    }
+    let _ = memory.fetch(file.entry) catch { _ => fail elf.Error.Unsupported { what: "entry outside executable memory" } }
+    memory
+}

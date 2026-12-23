@@ -1,0 +1,73 @@
+namespace coverage
+
+pub const MAX_SITES: u64 = 65_536
+
+@derive(Copy)
+pub struct Site {
+    pub pc: u32
+    pub count: u64 = 0
+    pub taken: u64 = 0
+    pub is_branch: bool
+}
+
+pub struct Profile {
+    pub retired: u64 = 0
+    pub compact: u64 = 0
+    pub traps: u64 = 0
+    pub idle: u64 = 0
+    pub reads: u64 = 0
+    pub writes: u64 = 0
+    pub untracked: u64 = 0
+    pub sites: Vec<Site> = []
+    priv slots: Map<u32, u64> = Map.new()
+}
+
+pub fn Profile.new() -> Profile { Profile {} }
+
+pub fn Profile.site(p: Profile, pc: u32) -> Option<Site> {
+    match p.slots.lookup(pc) { .Some(i) => .Some(p.sites[i]), .None => .None }
+}
+
+pub fn Profile.count(mut p: Profile, pc: u32, tick: sim.Tick) {
+    let done = match tick {
+        .Idle => {
+            p.idle += 1
+            return
+        },
+        .Trapped { .. } => {
+            p.traps += 1
+            return
+        },
+        .Retired(done) => done,
+    }
+    p.retired += 1
+    if done.size == 2 { p.compact += 1 }
+    if done.access is .Some(access) {
+        if access.kind != .Write { p.reads += 1 }
+        if access.is_write() { p.writes += 1 }
+    }
+    let slot = p.slots.lookup(pc) ?? p.sites.len()
+    if slot == MAX_SITES {
+        p.untracked += 1
+        return
+    }
+    if slot == p.sites.len() {
+        p.slots.insert(pc, slot)
+        p.sites.push(Site { pc, is_branch: done.instruction.is_branch() })
+    }
+    p.sites[slot].count += 1
+    if done.is_taken { p.sites[slot].taken += 1 }
+}
+
+pub fn Profile.hottest(p: Profile, count: u64) -> Vec<Site> {
+    let top: Vec<Site> = []
+    for site in p.sites { top.insert_top_k(site, count, { a, b => a.count > b.count || (a.count == b.count && a.pc < b.pc) }) }
+    top
+}
+
+impl std.Show for Profile {
+    fn show(p: Profile, mut out: str) {
+        out.push("profile retired=${p.retired} compact=${p.compact} traps=${p.traps} idle=${p.idle}")
+        out.push(" reads=${p.reads} writes=${p.writes} sites=${p.sites.len()} untracked=${p.untracked}")
+    }
+}

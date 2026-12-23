@@ -1,0 +1,46 @@
+namespace sim
+
+@derive(Copy, Eq)
+pub enum Cause {
+    FetchMisaligned
+    FetchAccess
+    Illegal
+    Breakpoint
+    LoadMisaligned
+    LoadAccess
+    StoreMisaligned
+    StoreAccess
+    EnvironmentCall
+    SoftwareInterrupt
+    TimerInterrupt
+    ExternalInterrupt
+}
+
+pub struct Fault {
+    pub cause: Cause
+    pub value: u32
+    pub why: str
+}
+
+pub enum Stop { Breakpoint, Limit, Fault(Fault) }
+
+pub fn Cause.number(cause: Cause) -> u32 {
+    match cause {
+        .FetchMisaligned => 0,
+        .FetchAccess => 1,
+        .Illegal => 2,
+        .Breakpoint => 3,
+        .LoadMisaligned => 4,
+        .LoadAccess => 5,
+        .StoreMisaligned => 6,
+        .StoreAccess => 7,
+        .EnvironmentCall => 11,
+        .SoftwareInterrupt => 0x8000_0003,
+        .TimerInterrupt => 0x8000_0007,
+        .ExternalInterrupt => 0x8000_000b,
+    }
+}
+
+impl std.Show for Fault {
+    fn show(f: Fault, mut out: str) { out.push("${f.why} cause=${f.cause.number()} value=${rv.hex(f.value)}") }
+}

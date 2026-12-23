@@ -1,0 +1,119 @@
+namespace debug
+
+pub fn describe_access(access: sim.Access) -> str {
+    let place = "${rv.hex(access.address)} size=${access.width.bytes()}"
+    let value = value_text(access.value, access.width)
+    match access.kind {
+        .Read => "read $place value=$value",
+        .Write => "write $place value=$value",
+        .Exchange { old } => "atomic $place old=${value_text(old, access.width)} value=$value",
+    }
+}
+
+priv fn value_text(value: u64, width: rv.Width) -> str {
+    let low = rv.hex(value.to_u32())
+    if width == .Double { "${rv.hex((value >> 32).to_u32())}${low[2..]}" } else { low }
+}
+
+pub fn Session.backtrace(s: Session) -> str {
+    let out = "#0 ${s.name(s.machine.hart.pc)}"
+    if s.calls.is_lost { return "$out\ncall history exceeded $MAX_HISTORY frames" }
+    let count = s.calls.frames.len()
+    for i in 0..count {
+        let frame = s.calls.frames[count - i - 1]
+        let kind = if frame.successor is .None { "trap" } else { "call" }
+        out.push("\n#${i + 1} ${s.name(frame.caller)} $kind ${s.name(frame.target)}")
+    }
+    out
+}
+
+pub fn Session.describe_registers(s: Session, subjects: Vec<Subject>) -> str fails { script.Error } {
+    if !subjects.is_empty() {
+        let parts = ["${subject.name}=${rv.hex(s.read(subject)?)}" for subject in subjects]
+        return std.text.join(parts, " ")
+    }
+    let out = "pc=${rv.hex(s.machine.hart.pc)}"
+    for i in 0..32 { out.push(" x$i=${rv.hex(s.machine.hart.registers[i])}") }
+    out
+}
+
+pub fn Session.disassemble(s: Session, start: u32, count: u32) -> str fails { script.Error } {
+    let lines: Vec<str> = []
+    let at = start
+    for _ in 0..count {
+        let fetched = s.machine.bus.memory.fetch(at) catch {
+            sim.Fault { why, value, .. } => fail script.bad("$why at ${rv.hex(value)}"),
+        }
+        lines.push("${s.name(at)}  ${rv.disassemble(fetched.raw) ?? ".word ${rv.hex(fetched.raw)}"}")
+        at = at.checked_add(fetched.size) ?? fail script.bad("address overflow")
+    }
+    std.text.join(lines, "\n")
+}
+
+pub fn Session.dump(s: Session, width: rv.Width, start: u32, count: u32) -> str fails { script.Error } {
+    let lines: Vec<str> = []
+    for i in 0..count {
+        let at = start.checked_add(i * width.bytes()) ?? fail script.bad("address overflow")
+        lines.push("${s.name(at)}  ${rv.hex(s.read_memory(at, width)?)}")
+    }
+    std.text.join(lines, "\n")
+}
+
+pub fn Session.describe_history(s: Session, count: u32) -> str {
+    let shown = std.num.min(count.to_u64(), s.history.len())
+    let lines: Vec<str> = []
+    for i in s.history.len() - shown..s.history.len() {
+        if s.history.get(i) is .Some(event) { lines.push("${event.number}  ${s.name(event.pc)}  ${s.describe_tick(event)}") }
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn Session.describe_tick(s: Session, event: Event) -> str {
+    let done = match event.tick {
+        .Idle => return "idle",
+        .Trapped { cause, value } => return "trap cause=${rv.hex(cause)} value=${rv.hex(value)} -> ${rv.hex(event.next)}",
+        .Retired(done) => done,
+    }
+    let out = "${rv.disassemble(done.raw) ?? rv.hex(done.raw)} -> ${rv.hex(event.next)}"
+    if event.result is .Some(result) {
+        out.push(" ${result.0}=${rv.hex(result.1.to_u32())}")
+        if done.access is .Some(access) && access.width == .Double {
+            out.push(" x${result.0.to_u64() + 1}=${rv.hex((result.1 >> 32).to_u32())}")
+        }
+    }
+    if done.access is .Some(access) { out.push(" ${describe_access(access)}") }
+    out
+}
+
+pub fn Session.describe_branches(s: Session) -> str {
+    let lines = [
+        "${s.name(site.pc)} taken=${site.taken} fallthrough=${site.count - site.taken}" for site in s.profile.sites if site.is_branch
+    ]
+    if lines.is_empty() { "no recorded branches" } else { std.text.join(lines, "\n") }
+}
+
+pub fn Session.require_lines(s: Session) fails { script.Error } {
+    if s.line_problem is .Some(problem) { fail script.bad(problem.clone()) }
+    if s.lines.is_empty() { fail script.bad("no source lines") }
+}
+
+pub fn Session.describe_source(s: Session, pc: u32) -> str fails { script.Error } {
+    s.require_lines()?
+    match s.lines.find(pc) { .Some(at) => "${rv.hex(pc)} ${s.lines.describe(at)}", .None => "${rv.hex(pc)} ??" }
+}
+
+pub fn Session.line_address(s: Session, path: str, line: u32) -> u32 fails { script.Error } {
+    s.require_lines()?
+    let best: Option<dwarf.Row> = .None
+    for row in s.lines.rows {
+        let name = s.lines.paths[row.at.file]
+        if row.at.line != line || line == 0 || !(name == path || name.ends_with("/$path")) { continue }
+        if best is .Some(first) {
+            if s.lines.paths[first.at.file] != name { fail script.bad("ambiguous source path '$path'") }
+            if first.at.statement || !row.at.statement { continue }
+        }
+        best = .Some(row)
+    }
+    let row = best ?? fail script.bad("no code at $path:$line")
+    row.start
+}

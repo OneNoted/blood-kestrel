@@ -1,0 +1,51 @@
+namespace debug
+
+@derive(Copy)
+pub struct Escape {
+    pub pc: u32
+    pub sp: u32
+}
+
+@derive(Copy)
+pub struct StackMeter {
+    pub low: u32
+    pub top: u32
+    pub lowest: u32
+    pub stores: u64 = 0
+    pub escape: Option<Escape> = .None
+}
+
+pub fn StackMeter.observe(meter: StackMeter, sp: u32, pc: u32, access: Option<sim.Access>) -> StackMeter {
+    let next = meter
+    if sp < meter.low || sp > meter.top {
+        if meter.escape is .None { next.escape = .Some(Escape { pc, sp }) }
+    } else { next.lowest = std.num.min(meter.lowest, sp) }
+    if access is .Some(a) && a.is_write() && a.overlaps(meter.low, meter.top - meter.low) { next.stores += 1 }
+    next
+}
+
+impl std.Show for StackMeter {
+    fn show(m: StackMeter, mut out: str) {
+        out.push("stack peak=${m.top - m.lowest} capacity=${m.top - m.low} stores=${m.stores}")
+        if m.escape is .Some(e) { out.push(" escaped at ${rv.hex(e.pc)} sp=${rv.hex(e.sp)}") }
+    }
+}
+
+pub fn Session.measure_stack(mut s: Session, command: StackCommand) -> str fails { script.Error } {
+    if command is .Start { bounds } {
+        let (low, top) = match bounds {
+            .Some(places) => (s.resolve(places.0)?, s.resolve(places.1)?),
+            .None => (s.symbol("__stack_limit")?, s.symbol("__stack_top")?),
+        }
+        let sp = s.machine.hart.read(rv.SP)
+        if low >= top || sp < low || sp > top { fail script.bad("expected sp to point into the stack") }
+        s.stack = .Some(StackMeter { low, top, lowest: sp })
+        return "stack tracking ${rv.hex(low)} to ${rv.hex(top)}"
+    }
+    let meter = s.stack ?? fail script.bad("start with stack on")
+    if command is .Finish { s.stack = .None }
+    if command is .Check { limit } && (meter.escape is .Some(_) || meter.top - meter.lowest > limit) {
+        fail script.bad("stack budget $limit exceeded: $meter")
+    }
+    "$meter"
+}

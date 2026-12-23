@@ -1,0 +1,204 @@
+namespace sim
+
+pub fn Hart.step(mut hart: Hart, mut bus: Bus) -> Retired fails { Fault } {
+    let fetched = bus.memory.fetch(hart.pc)?
+    let i = fetched.instruction ?? fail Fault { cause: .Illegal, value: fetched.raw, why: "illegal instruction" }
+    let done = Retired { instruction: i, raw: fetched.raw, size: fetched.size }
+    let next = hart.pc.wrapping_add(fetched.size)
+    match i {
+        .Lui { rd, value } => hart.write(rd, value << 12),
+        .Auipc { rd, value } => hart.write(rd, hart.pc.wrapping_add(value << 12)),
+        .Jal { rd, offset } => {
+            let link = next
+            next = jump_target(bus, hart.pc.wrapping_add(offset.to_u32()))?
+            hart.write(rd, link)
+        },
+        .Jalr { rd, base, offset } => {
+            let link = next
+            next = jump_target(bus, hart.read(base).wrapping_add(offset.to_u32()) & ~1)?
+            hart.write(rd, link)
+        },
+        .Branch { when, a, b, offset } => {
+            done.is_taken = when.holds(hart.read(a), hart.read(b))
+            if done.is_taken { next = jump_target(bus, hart.pc.wrapping_add(offset.to_u32()))? }
+        },
+        .Load { kind, rd, base, offset } => {
+            let address = hart.read(base).wrapping_add(offset.to_u32())
+            let value = hart.load(mut bus, address, kind.width())?
+            done.access = .Some(Access { address, width: kind.width(), value: value.to_u64(), kind: .Read })
+            hart.write(rd, kind.extend(value))
+        },
+        .Store { width, source, base, offset } => {
+            let address = hart.read(base).wrapping_add(offset.to_u32())
+            let value = hart.read(source) & width_mask(width).to_u32()
+            hart.store(mut bus, address, width, value)?
+            done.access = .Some(hart.wrote(Access { address, width, value: value.to_u64(), kind: .Write }))
+        },
+        .Immediate { op, rd, a, value } => hart.write(rd, op.apply(hart.read(a), value.to_u32())),
+        .Register { op, rd, a, b } => hart.write(rd, op.apply(hart.read(a), hart.read(b))),
+        .LoadReserved { rd, address, .. } => {
+            let from = hart.read(address)
+            let value = bus.memory.read(from, .Word)?
+            hart.reservation = .Some(from)
+            done.access = .Some(Access { address: from, width: .Word, value, kind: .Read })
+            hart.write(rd, value.to_u32())
+        },
+        .StoreConditional { rd, source, address, .. } => {
+            let to = hart.read(address)
+            let _ = bus.memory.locate(to, .Word, .Store)?
+            let holds = hart.reservation == .Some(to)
+            hart.reservation = .None
+            if holds {
+                let value = hart.read(source).to_u64()
+                bus.memory.write(to, .Word, value)?
+                done.access = .Some(Access { address: to, width: .Word, value, kind: .Write })
+            }
+            hart.write(rd, bit(!holds))
+        },
+        .Atomic { op, width, rd, source, address, .. } => {
+            done.access = .Some(hart.exchange(mut bus, op, width, rd, source, hart.read(address))?)
+        },
+        .Csr { op, rd, csr, source } => {
+            let old = hart.read_csr(bus, csr) ?? fail illegal(fetched.raw)
+            let value = match source { .Register(r) => hart.read(r), .Immediate(n) => n }
+            let is_zero = match source { .Register(r) => r == rv.ZERO, .Immediate(n) => n == 0 }
+            let writes = op == .Write || !is_zero
+            let new = match op { .Write => value, .Set => old | value, .Clear => old & ~value }
+            if writes && !hart.write_csr(bus, csr, new) { fail illegal(fetched.raw) }
+            hart.write(rd, old)
+            hart.count(if writes { .Some(csr) } else { .None })
+            return hart.finish(mut bus, next, done)
+        },
+        .Fence { .. } | .ReservedFence { .. } | .FenceInstructions => (),
+        .EnvironmentCall => fail Fault { cause: .EnvironmentCall, value: 0, why: "machine environment call" },
+        .Breakpoint => fail Fault { cause: .Breakpoint, value: hart.pc, why: "breakpoint" },
+        .MachineReturn => next = hart.leave_trap(),
+        .WaitForInterrupt => hart.is_waiting = true,
+    }
+    hart.count(.None)
+    hart.finish(mut bus, next, done)
+}
+
+priv fn illegal(word: u32) -> Fault { Fault { cause: .Illegal, value: word, why: "illegal instruction" } }
+
+priv fn Hart.count(mut hart: Hart, written: Option<u32>) {
+    if !(written is .Some(0xb00) | .Some(0xb80)) { hart.cycles = hart.cycles.wrapping_add(1) }
+    if !(written is .Some(0xb02) | .Some(0xb82)) { hart.instructions = hart.instructions.wrapping_add(1) }
+}
+
+priv fn Hart.finish(mut hart: Hart, mut bus: Bus, next: u32, done: Retired) -> Retired {
+    hart.pc = next
+    hart.retired += 1
+    bus.advance()
+    done
+}
+
+priv fn jump_target(bus: Bus, target: u32) -> u32 fails { Fault } {
+    if target % bus.memory.instruction_size() != 0 {
+        fail Fault { cause: .FetchMisaligned, value: target, why: "misaligned instruction target" }
+    }
+    target
+}
+
+priv fn width_mask(width: rv.Width) -> u64 {
+    match width { .Byte => 0xff, .Half => 0xffff, .Word => 0xffff_ffff, .Double => 0xffff_ffff_ffff_ffff }
+}
+
+pub fn rv.Condition.holds(when: rv.Condition, a: u32, b: u32) -> bool {
+    match when {
+        .Equal => a == b,
+        .NotEqual => a != b,
+        .Less => a.to_i32() < b.to_i32(),
+        .AtLeast => a.to_i32() >= b.to_i32(),
+        .LessUnsigned => a < b,
+        .AtLeastUnsigned => a >= b,
+    }
+}
+
+pub fn rv.Load.extend(kind: rv.Load, value: u32) -> u32 {
+    match kind {
+        .Byte => value.to_i8().to_u32(),
+        .Half => value.to_i16().to_u32(),
+        _ => value,
+    }
+}
+
+pub fn rv.Alu.apply(op: rv.Alu, a: u32, b: u32) -> u32 {
+    let x = a.to_i32()
+    let y = b.to_i32()
+    match op {
+        .Add => a.wrapping_add(b),
+        .Sub => a.wrapping_sub(b),
+        .Sll => a << (b & 31),
+        .Slt => bit(x < y),
+        .Sltu => bit(a < b),
+        .Xor => a ^ b,
+        .Srl => a >> (b & 31),
+        .Sra => (x >> (y & 31)).to_u32(),
+        .Or => a | b,
+        .And => a & b,
+        .Mul => a.wrapping_mul(b),
+        .Mulh => ((x.to_i64() * y.to_i64()) >> 32).to_u32(),
+        .Mulhsu => ((x.to_i64() * b.to_i64()) >> 32).to_u32(),
+        .Mulhu => ((a.to_u64() * b.to_u64()) >> 32).to_u32(),
+        .Div if b == 0 => std.u32.MAX,
+        .Div => (x.to_i64() / y.to_i64()).to_u32(),
+        .Divu => a.checked_div(b) ?? std.u32.MAX,
+        .Rem if b == 0 => a,
+        .Rem => (x.to_i64() % y.to_i64()).to_u32(),
+        .Remu => a.checked_rem(b) ?? a,
+    }
+}
+
+priv fn Hart.wrote(mut hart: Hart, access: Access) -> Access {
+    if hart.reservation is .Some(address) && access.overlaps(address, 4) { hart.reservation = .None }
+    access
+}
+
+priv fn Hart.pair(hart: Hart, low: rv.Reg, width: rv.Width) -> u64 {
+    if low == rv.ZERO { return 0 }
+    let value = hart.read(low).to_u64()
+    if width == .Double { value | (hart.registers[low.to_u64() + 1].to_u64() << 32) } else { value & width_mask(width) }
+}
+
+priv fn Hart.exchange(
+    mut hart: Hart, mut bus: Bus, op: rv.Amo, width: rv.Width, rd: rv.Reg, source: rv.Reg, address: u32,
+) -> Access fails { Fault } {
+    let _ = bus.memory.locate(address, width, .Store)?
+    let old = bus.memory.read(address, width) catch {
+        Fault { value, why, .. } => fail Fault { cause: .StoreAccess, value, why: why.clone() },
+    }
+    let operand = hart.pair(source, width)
+    let access = Access { address, width, value: old, kind: .Read }
+    if op != .CompareSwap || old == hart.pair(rd, width) {
+        let value = combine(op, width, old, operand) & width_mask(width)
+        bus.memory.write(address, width, value)?
+        access = hart.wrote(Access { address, width, value, kind: .Exchange { old } })
+    }
+    match width {
+        .Byte => hart.write(rd, old.to_i8().to_u32()),
+        .Half => hart.write(rd, old.to_i16().to_u32()),
+        .Word => hart.write(rd, old.to_u32()),
+        .Double => {
+            hart.write(rd, old.to_u32())
+            if rd != rv.ZERO { hart.registers[rd.to_u64() + 1] = (old >> 32).to_u32() }
+        },
+    }
+    access
+}
+
+priv fn combine(op: rv.Amo, width: rv.Width, old: u64, operand: u64) -> u64 {
+    let spare = 64 - 8 * width.bytes().to_u64()
+    let is_less = (old << spare).to_i64() < (operand << spare).to_i64()
+    match op {
+        .Add => old.wrapping_add(operand),
+        .Swap | .CompareSwap => operand,
+        .Xor => old ^ operand,
+        .Or => old | operand,
+        .And => old & operand,
+        .Min => if is_less { old } else { operand },
+        .Max => if is_less { operand } else { old },
+        .MinUnsigned => std.num.min(old, operand),
+        .MaxUnsigned => std.num.max(old, operand),
+    }
+}

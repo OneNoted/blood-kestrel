@@ -1,0 +1,118 @@
+namespace bench
+
+pub const MAX_TICKS: u32 = 1_000_000
+
+@derive(Copy, Eq)
+pub struct Pins {
+    pub mask: u32
+    pub value: u32
+}
+
+pub enum Action { Drive(Pins), Check(Pins), Send(Vec<u8>), Seen(Vec<u8>) }
+
+pub struct Event {
+    pub line: u64
+    pub tick: u32
+    pub action: Action
+}
+
+@derive(Copy, Eq)
+pub enum Ending { Breakpoint, Limit }
+
+pub struct Plan {
+    pub period: u32
+    pub limit: u32
+    pub ending: Ending
+    pub events: Vec<Event>
+    pub transcript: Option<Vec<u8>>
+}
+
+pub fn Ending.name(e: Ending) -> str {
+    match e { .Breakpoint => "ebreak", .Limit => "limit" }
+}
+
+pub fn Pins.parse(mask: str, value: str) -> Pins fails { script.Error } {
+    let pins = Pins { mask: script.number(mask)?, value: script.number(value)? }
+    if pins.value & ~pins.mask != 0 { fail script.bad("pin value sets bits outside its mask") }
+    pins
+}
+
+pub fn Pins.expect(pins: Pins, levels: u32) fails { script.Error } {
+    let actual = levels & pins.mask
+    if actual != pins.value {
+        fail script.bad("expected pins ${rv.hex(pins.value)}, got ${rv.hex(actual)} under mask ${rv.hex(pins.mask)}")
+    }
+}
+
+pub fn expect_serial(actual: [u8], expected: [u8]) fails { script.Error } {
+    let same = actual.common_prefix_len(expected)
+    if same == actual.len() && same == expected.len() { return }
+    if same < actual.len() && same < expected.len() {
+        fail script.bad("UART byte $same: expected ${expected[same]}, got ${actual[same]}")
+    }
+    fail script.bad("expected ${expected.len()} UART bytes, got ${actual.len()}")
+}
+
+priv fn ticks(text: str) -> u32 fails { script.Error } {
+    let count = script.number(text)?
+    if count == 0 || count > MAX_TICKS { fail script.bad("expected 1 through $MAX_TICKS ticks") }
+    count
+}
+
+priv fn action(s: script.Statement) -> Action fails { script.Error } {
+    let a = s.operands
+    s.expect(if s.name is "send" | "seen" { 2 } else { 3 })?
+    match s.name {
+        "send" => .Send(script.unquote(a[1])?),
+        "seen" => .Seen(script.unquote(a[1])?),
+        "drive" => .Drive(Pins.parse(a[1], a[2])?),
+        _ => .Check(Pins.parse(a[1], a[2])?),
+    }
+}
+
+pub fn Plan.parse(source: str) -> Plan fails { script.Error } {
+    let period: Option<u32> = .None
+    let limit: Option<u32> = .None
+    let ending: Option<Ending> = .None
+    let transcript: Option<Vec<u8>> = .None
+    let events: Vec<Event> = []
+    for line in script.parse_lines(source)? {
+        let s = line.statement
+        try {
+            match s.name {
+                "period" if period is .None => {
+                    s.expect(1)?
+                    period = .Some(script.number(s.operands[0])?)
+                    if period == .Some(0) { fail script.bad("expected a positive number of nanoseconds") }
+                },
+                "limit" if limit is .None => {
+                    s.expect(1)?
+                    limit = .Some(ticks(s.operands[0])?)
+                },
+                "stop" if ending is .None => {
+                    s.expect(1)?
+                    ending = .Some(match s.operands[0] {
+                        "ebreak" => .Breakpoint,
+                        "limit" => .Limit,
+                        _ => fail script.bad("expected ebreak or limit"),
+                    })
+                },
+                "uart" if transcript is .None => {
+                    s.expect(1)?
+                    transcript = .Some(script.unquote(s.operands[0])?)
+                },
+                "send" | "seen" | "drive" | "check" => {
+                    let event = Event { line: line.number, action: action(s)?, tick: script.number(s.operands[0])? }
+                    if !events.is_empty() && event.tick < events[events.len() - 1].tick { fail script.bad("events must be in tick order") }
+                    events.push(event)
+                },
+                _ => fail script.bad("unknown or repeated bench operation '${s.name}'"),
+            }
+        } catch { e => fail e.on_line(line.number) }
+    }
+    let (.Some(limit), .Some(ending)) = (limit, ending) else { fail script.bad("a bench plan needs limit and stop") }
+    for event in events {
+        if event.tick > limit { fail script.bad("event after the limit").on_line(event.line) }
+    }
+    Plan { period: period ?? 1, limit, ending, events, transcript }
+}

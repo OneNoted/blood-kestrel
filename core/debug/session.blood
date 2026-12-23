@@ -1,0 +1,277 @@
+namespace debug
+
+priv const MAX_LOG: u64 = 4_194_304
+
+@derive(Copy, Eq)
+pub enum Stop { Entry, Breakpoint, Target, Step, Next, Finish, StepLine, Watch, Pins, Limit, Fault, Overflow, Ebreak }
+
+priv const STOPS: [(Stop, str); 13] = [
+    (.Entry, "entry"), (.Breakpoint, "breakpoint"), (.Target, "target"), (.Step, "step"), (.Next, "next"),
+    (.Finish, "finish"), (.StepLine, "step-line"), (.Watch, "watch"), (.Pins, "pins"), (.Limit, "limit"),
+    (.Fault, "fault"), (.Overflow, "overflow"), (.Ebreak, "ebreak"),
+]
+
+pub fn Stop.named(name: str) -> Option<Stop> {
+    for row in STOPS {
+        if row.1 == name { return .Some(row.0) }
+    }
+    .None
+}
+
+pub fn Stop.name(stop: Stop) -> str {
+    for row in STOPS {
+        if row.0 == stop { return row.1.clone() }
+    }
+    ""
+}
+
+@derive(Copy)
+pub struct Watch {
+    pub start: u32
+    pub size: u32
+    pub mode: WatchMode
+}
+
+pub struct Session {
+    pub machine: sim.Machine
+    pub symbols: Vec<elf.Symbol>
+    pub lines: dwarf.SourceMap
+    pub line_problem: Option<str>
+    pub breakpoints: Set<u32> = Set.new()
+    pub watches: Vec<Watch> = []
+    pub stop: Stop = .Entry
+    pub ticks: u64 = 0
+    pub calls: CallStack = CallStack {}
+    pub history: std.VecDeque<Event>
+    pub profile: coverage.Profile = coverage.Profile.new()
+    pub is_profiling: bool = false
+    pub stack: Option<StackMeter> = .None
+    pub skips_breakpoint: bool = false
+}
+
+pub fn Session.new(move machine: sim.Machine, file: elf.File) -> Session {
+    let problem: Option<str> = .None
+    let lines = source_map(file, machine.bus.memory) catch {
+        e => {
+            problem = .Some("$e")
+            dwarf.SourceMap {}
+        },
+    }
+    Session { machine, symbols: file.symbols.clone(), lines, line_problem: problem, history: std.VecDeque.new() }
+}
+
+pub fn source_map(file: elf.File, memory: sim.Memory) -> dwarf.SourceMap fails { elf.Error } {
+    let map = dwarf.read_file(file)?
+    let width: rv.Width = if memory.is_compact { .Half } else { .Word }
+    map.rows.retain { row => (try memory.locate(row.start, width, .Fetch)).is_ok() }
+    map.rows.sort_by_key { row => row.start }
+    for i in 1..map.rows.len() {
+        if map.rows[i - 1].end > map.rows[i].start { fail .Malformed { what: "line table with overlapping ranges" } }
+    }
+    map
+}
+
+pub fn Session.symbol(s: Session, name: str) -> u32 fails { script.Error } {
+    let locals: Vec<u32> = []
+    for symbol in s.symbols {
+        if symbol.name != name || symbol.place == .Undefined { continue }
+        if symbol.binding != .Local { return symbol.value }
+        locals.push(symbol.value)
+    }
+    if locals.len() > 1 { fail script.bad("ambiguous local symbol '$name'") }
+    locals.get(0) ?? fail script.bad("unknown symbol '$name'")
+}
+
+pub fn Session.resolve(s: Session, place: Place) -> u32 fails { script.Error } {
+    let base = match place.base {
+        .Pc => s.machine.hart.pc,
+        .Register(r) => s.machine.hart.read(r),
+        .Address(address) => address,
+        .Symbol(name) => s.symbol(name)?,
+    }
+    script.fit(rv.Range { low: 0, high: 0xffff_ffff }, base.to_i64() + place.offset)?.to_u32()
+}
+
+pub fn Session.read(s: Session, subject: Subject) -> u32 fails { script.Error } {
+    let hart = s.machine.hart
+    let bus = s.machine.bus
+    let value: Option<u32> = match subject.source {
+        .Pc => .Some(hart.pc),
+        .Register(r) => .Some(hart.read(r)),
+        .Csr(csr) => hart.read_csr(bus, csr),
+        .Gpio(offset) => bus.read_gpio(offset),
+        .Pwm(offset) => bus.pwm.read(offset),
+    }
+    value ?? fail script.bad("'${subject.name}' cannot be read")
+}
+
+pub fn Session.name(s: Session, address: u32) -> str {
+    let inside: Option<elf.Symbol> = .None
+    let exact: Option<str> = .None
+    for symbol in s.symbols {
+        if symbol.place == .Undefined || symbol.name == "" || symbol.name.starts_with(".L@") || symbol.is_mapping() { continue }
+        if symbol.value == address {
+            exact = .Some(symbol.name.clone())
+            if symbol.binding != .Local { break }
+        }
+        let contains = symbol.value < address && address - symbol.value < symbol.size
+        if contains && (inside is .None || (inside is .Some(best) && symbol.value >= best.value)) { inside = .Some(symbol.clone()) }
+    }
+    if exact is .Some(name) { return "${rv.hex(address)} <$name>" }
+    if inside is .Some(symbol) { return "${rv.hex(address)} <${symbol.name}+${address - symbol.value}>" }
+    rv.hex(address)
+}
+
+pub fn Session.execute(mut s: Session, text: str) -> str fails { script.Error } {
+    let line = script.strip_comment(text)
+    if line == "" { return "" }
+    s.perform(Command.parse(script.Statement.parse(line)?)?)?
+}
+
+pub fn Session.run_script(mut s: Session, source: str) -> str fails { script.Error } {
+    let log = std.text.Builder.new()
+    for line in script.parse_lines(source)? {
+        try {
+            let output = s.perform(Command.parse(line.statement)?)?
+            if output != "" { log.push_line(output) }
+            if log.len() > MAX_LOG { fail script.bad("the debug log exceeds 4 MiB") }
+        } catch { e => fail e.on_line(line.number) }
+    }
+    log.finish()
+}
+
+priv fn Session.perform(mut s: Session, command: Command) -> str fails { script.Error } {
+    match command {
+        .Where => "${s.name(s.machine.hart.pc)} retired=${s.machine.hart.retired} time=${s.machine.bus.time}",
+        .Backtrace => s.backtrace(),
+        .Registers { subjects } => s.describe_registers(subjects)?,
+        .Disassemble { at, count } => s.disassemble(s.resolve(at)?, count)?,
+        .Dump { width, at, count } => s.dump(width, s.resolve(at)?, count)?,
+        .Trace { count } => s.describe_history(count),
+        .Source { at } => s.describe_source(s.resolve(at)?)?,
+        .Reservation(expected) => s.check_reservation(expected)?,
+        .Break { at } => s.set_breakpoint(s.resolve(at)?)?,
+        .BreakLine { path, line } => s.set_breakpoint(s.line_address(path, line)?)?,
+        .Clear { at: .None } => {
+            s.breakpoints = Set.new()
+            s.skips_breakpoint = false
+            "cleared all breakpoints"
+        },
+        .Clear { at: .Some(at) } => {
+            let address = s.resolve(at)?
+            if !s.breakpoints.remove(address) { fail script.bad("no breakpoint at ${rv.hex(address)}") }
+            if address == s.machine.hart.pc { s.skips_breakpoint = false }
+            "cleared ${s.name(address)}"
+        },
+        .Watch { mode, at, size } => s.set_watch(mode, s.resolve(at)?, size)?,
+        .Unwatch => {
+            s.watches = []
+            "cleared all watchpoints"
+        },
+        .Resume { until, ticks } => s.resume(until, ticks)?,
+        .Send { bytes } => {
+            s.machine.bus.uart.receive(bytes) catch { _ => fail script.bad("too much serial input") }
+            "queued ${bytes.len()} bytes"
+        },
+        .Drive(pins) => {
+            s.machine.bus.drive(pins.mask, pins.value)
+            "external=${rv.hex(s.machine.bus.gpio.external)} pins=${rv.hex(s.machine.bus.pins())}"
+        },
+        .Expect(expected) => s.check(expected)?,
+        .Profile(.Start) => {
+            s.is_profiling = true
+            "profile on"
+        },
+        .Profile(.Finish) => {
+            s.is_profiling = false
+            "profile off"
+        },
+        .Profile(.Reset) => {
+            s.profile = coverage.Profile.new()
+            "profile reset"
+        },
+        .Profile(.Show { count }) => {
+            let out = "${s.profile}"
+            for site in s.profile.hottest(count.to_u64()) { out.push("\n${site.count}  ${s.name(site.pc)}") }
+            out
+        },
+        .Branches => s.describe_branches(),
+        .Coverage { with_misses } => {
+            s.require_lines()?
+            let report = coverage.measure(s.machine.bus.memory, s.lines, s.profile) catch { e => fail script.bad("$e") }
+            report.describe(with_misses).trim()
+        },
+        .Stack(command) => s.measure_stack(command)?,
+    }
+}
+
+priv fn Session.set_breakpoint(mut s: Session, address: u32) -> str fails { script.Error } {
+    s.require_code(address)?
+    let _ = s.breakpoints.insert(address)
+    "break at ${s.name(address)}"
+}
+
+pub fn Session.require_code(s: Session, address: u32) fails { script.Error } {
+    let width: rv.Width = if s.machine.bus.memory.is_compact { .Half } else { .Word }
+    let _ = s.machine.bus.memory.locate(address, width, .Fetch) catch {
+        sim.Fault { why, .. } => fail script.bad("invalid stop address ${rv.hex(address)}: $why"),
+    }
+}
+
+priv fn Session.set_watch(mut s: Session, mode: WatchMode, start: u32, size: u32) -> str fails { script.Error } {
+    if size == 0 || start.to_u64() + size.to_u64() > 0x1_0000_0000 { fail script.bad("invalid watch range") }
+    s.watches.push(Watch { start, size, mode })
+    let name = match mode { .Read => "r", .Write => "w", .Both => "rw" }
+    "watch $name ${s.name(start)} size=$size"
+}
+
+pub fn Watch.sees(w: Watch, access: sim.Access) -> bool {
+    let matches = match access.kind { .Read => w.mode != .Write, .Write => w.mode != .Read, .Exchange { .. } => true }
+    matches && access.overlaps(w.start, w.size)
+}
+
+priv fn Session.check(s: Session, expected: Expectation) -> str fails { script.Error } {
+    match expected {
+        .Pins(pins) => {
+            pins.expect(s.machine.bus.pins())?
+            "ok pins"
+        },
+        .Stop(stop) => {
+            if stop != s.stop { fail script.bad("expected stop ${stop.name()}, got ${s.stop.name()}") }
+            "ok stop"
+        },
+        .Serial(bytes) => {
+            bench.expect_serial(s.machine.bus.uart.sent, bytes)?
+            "ok uart"
+        },
+        .Memory { width, at, value } => {
+            let actual = s.read_memory(s.resolve(at)?, width)?
+            let name = match width { .Byte => "byte", .Half => "half", _ => "word" }
+            expect_value(name, s.resolve(value)?, actual)?
+        },
+        .Subject { subject, value } => expect_value(subject.name, s.resolve(value)?, s.read(subject)?)?,
+    }
+}
+
+priv fn expect_value(name: str, expected: u32, actual: u32) -> str fails { script.Error } {
+    if expected != actual { fail script.bad("$name: expected ${rv.hex(expected)}, got ${rv.hex(actual)}") }
+    "ok $name"
+}
+
+pub fn Session.read_memory(s: Session, address: u32, width: rv.Width) -> u32 fails { script.Error } {
+    s.machine.bus.memory.read(address, width).to_u32() catch {
+        sim.Fault { why, .. } => fail script.bad("$why at ${rv.hex(address)}"),
+    }
+}
+
+priv fn Session.check_reservation(s: Session, expected: Reserved) -> str fails { script.Error } {
+    let held = s.machine.hart.reservation
+    let name = match held { .Some(address) => s.name(address), .None => "none" }
+    let wanted: Option<u32> = match expected {
+        .Show => held,
+        .Nothing => .None,
+        .At(place) => .Some(s.resolve(place)?),
+    }
+    if wanted != held { fail script.bad("unexpected reservation $name") }
+    "reservation $name"
+}

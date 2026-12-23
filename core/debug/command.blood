@@ -1,0 +1,256 @@
+namespace debug
+
+pub enum Base { Pc, Register(rv.Reg), Address(u32), Symbol(str) }
+
+pub struct Place {
+    pub base: Base
+    pub offset: i64 = 0
+}
+
+pub enum Source { Pc, Register(rv.Reg), Csr(u32), Gpio(u32), Pwm(u32) }
+
+pub struct Subject {
+    pub name: str
+    pub source: Source
+}
+
+pub enum Until { Stopped, Steps, Place(Place), Next, Return, Line, Pins(bench.Pins) }
+
+@derive(Copy, Eq)
+pub enum WatchMode { Read, Write, Both }
+
+pub enum Expectation {
+    Pins(bench.Pins)
+    Stop(Stop)
+    Serial(Vec<u8>)
+    Memory { width: rv.Width, at: Place, value: Place }
+    Subject { subject: Subject, value: Place }
+}
+
+pub enum StackCommand { Show, Start { bounds: Option<(Place, Place)> }, Finish, Check { limit: u32 } }
+
+pub enum ProfileCommand { Start, Finish, Reset, Show { count: u32 } }
+
+pub enum Reserved { Show, Nothing, At(Place) }
+
+pub enum Command {
+    Where
+    Backtrace
+    Registers { subjects: Vec<Subject> }
+    Disassemble { at: Place, count: u32 }
+    Dump { width: rv.Width, at: Place, count: u32 }
+    Trace { count: u32 }
+    Source { at: Place }
+    Reservation(Reserved)
+    Break { at: Place }
+    BreakLine { path: str, line: u32 }
+    Clear { at: Option<Place> }
+    Watch { mode: WatchMode, at: Place, size: u32 }
+    Unwatch
+    Resume { until: Until, ticks: u32 }
+    Send { bytes: Vec<u8> }
+    Drive(bench.Pins)
+    Expect(Expectation)
+    Profile(ProfileCommand)
+    Branches
+    Coverage { with_misses: bool }
+    Stack(StackCommand)
+}
+
+priv const MAX_ITEMS: u32 = 256
+priv const DEFAULT_TICKS: u32 = 100_000
+priv const PERIPHERALS: [(str, u32); 16] = [
+    ("gpio.pins", 0), ("gpio.direction", 4), ("gpio.output", 8), ("gpio.rising", 24), ("gpio.falling", 28),
+    ("gpio.pending", 32), ("gpio.enable", 36), ("gpio.external", 40),
+    ("pwm.enable", 0), ("pwm.period", 4), ("pwm.duty", 8), ("pwm.mask", 12), ("pwm.phase", 16),
+    ("pwm.live_period", 20), ("pwm.live_duty", 24), ("pwm.live_mask", 28),
+]
+
+pub fn Place.parse(text: str) -> Place fails { script.Error } {
+    let at = text.skip_bytes(1, { c => c != '+' && c != '-' })
+    let base = Base.parse(text[..at].trim())?
+    if at == text.len() { return Place { base } }
+    let offset = script.number(text[at + 1..].trim())?.to_i64()
+    Place { base, offset: if text.byte(at) == '-' { 0 - offset } else { offset } }
+}
+
+priv fn Base.parse(text: str) -> Base fails { script.Error } {
+    if text == "." { return .Pc }
+    if text.starts_with("%") { return .Register(register(text[1..].clone())?) }
+    if text != "" && script.is_name_start(text.byte(0)) { return .Symbol(text.clone()) }
+    .Address(script.number(text)?)
+}
+
+priv fn register(name: str) -> rv.Reg fails { script.Error } {
+    rv.Reg.named(name) ?? fail script.bad("unknown register '$name'")
+}
+
+pub fn Subject.parse(name: str) -> Subject fails { script.Error } {
+    let source: Source = if name == "pc" { .Pc }
+        else if name.starts_with("csr.") {
+            let csr = name["csr.".len()..].clone()
+            .Csr(rv.csr_named(csr) ?? script.number(csr)?)
+        } else if name.starts_with("gpio.") { .Gpio(peripheral(name)?) }
+        else if name.starts_with("pwm.") { .Pwm(peripheral(name)?) }
+        else { .Register(register(name)?) }
+    Subject { name: name.clone(), source }
+}
+
+priv fn peripheral(name: str) -> u32 fails { script.Error } {
+    for row in PERIPHERALS {
+        if row.0 == name { return row.1 }
+    }
+    fail script.bad("unknown device register '$name'")
+}
+
+priv fn count_at(s: script.Statement, index: u64, fallback: u32, most: u32) -> u32 fails { script.Error } {
+    if s.operands.len() == index { return fallback }
+    s.expect(index + 1)?
+    let count = script.number(s.operands[index])?
+    if count == 0 || count > most { fail script.bad("expected a count from 1 to $most") }
+    count
+}
+
+priv fn resume(s: script.Statement, move until: Until, operands: u64) -> Command fails { script.Error } {
+    let ticks = count_at(s, operands, if until is .Steps { 1 } else { DEFAULT_TICKS }, bench.MAX_TICKS)?
+    .Resume { until, ticks }
+}
+
+pub fn Command.parse(s: script.Statement) -> Command fails { script.Error } {
+    let a = s.operands
+    match s.name {
+        "where" | "bt" | "unwatch" | "branches" => {
+            s.expect(0)?
+            match s.name { "where" => .Where, "bt" => .Backtrace, "unwatch" => .Unwatch, _ => .Branches }
+        },
+        "regs" => .Registers { subjects: [Subject.parse(name)? for name in a] },
+        "dis" | "bytes" | "words" => {
+            s.expect_between(1, 2)?
+            let at = Place.parse(a[0])?
+            let count = count_at(s, 1, 1, MAX_ITEMS)?
+            match s.name {
+                "dis" => .Disassemble { at, count },
+                "bytes" => .Dump { width: .Byte, at, count },
+                _ => .Dump { width: .Word, at, count },
+            }
+        },
+        "trace" => .Trace { count: count_at(s, 0, 16, MAX_ITEMS)? },
+        "source" => {
+            s.expect_between(0, 1)?
+            .Source { at: if a.is_empty() { Place { base: .Pc } } else { Place.parse(a[0])? } }
+        },
+        "reservation" => {
+            s.expect_between(0, 1)?
+            .Reservation(if a.is_empty() { .Show } else if a[0] == "none" { .Nothing } else { .At(Place.parse(a[0])?) })
+        },
+        "break" => {
+            s.expect(1)?
+            .Break { at: Place.parse(a[0])? }
+        },
+        "break-line" => {
+            s.expect(2)?
+            .BreakLine { path: a[0].clone(), line: script.number(a[1])? }
+        },
+        "clear" => {
+            s.expect_between(0, 1)?
+            .Clear { at: if a.is_empty() { .None } else { .Some(Place.parse(a[0])?) } }
+        },
+        "watch" => {
+            s.expect(3)?
+            let mode: WatchMode = match a[0] {
+                "r" => .Read,
+                "w" => .Write,
+                "rw" => .Both,
+                _ => fail script.bad("expected watch mode r, w or rw"),
+            }
+            .Watch { mode, at: Place.parse(a[1])?, size: script.number(a[2])? }
+        },
+        "continue" => resume(s, .Stopped, 0)?,
+        "step" => resume(s, .Steps, 0)?,
+        "next" => resume(s, .Next, 0)?,
+        "finish" => resume(s, .Return, 0)?,
+        "step-line" => resume(s, .Line, 0)?,
+        "until" => {
+            s.expect_between(1, 2)?
+            resume(s, .Place(Place.parse(a[0])?), 1)?
+        },
+        "until-pins" => {
+            s.expect_between(2, 3)?
+            resume(s, .Pins(bench.Pins.parse(a[0], a[1])?), 2)?
+        },
+        "send" => {
+            s.expect(1)?
+            .Send { bytes: script.unquote(a[0])? }
+        },
+        "drive" => {
+            s.expect(2)?
+            .Drive(bench.Pins.parse(a[0], a[1])?)
+        },
+        "expect" => .Expect(expectation(s)?),
+        "profile" => {
+            s.expect_between(0, 1)?
+            .Profile(if a.is_empty() { .Show { count: 10 } } else {
+                match a[0] {
+                    "on" => .Start,
+                    "off" => .Finish,
+                    "reset" => .Reset,
+                    _ => .Show { count: count_at(s, 0, 10, 100)? },
+                }
+            })
+        },
+        "coverage" => {
+            s.expect_between(0, 1)?
+            if !a.is_empty() && a[0] != "misses" { fail script.bad("expected coverage or coverage misses") }
+            .Coverage { with_misses: !a.is_empty() }
+        },
+        "stack" => .Stack(stack_command(s)?),
+        _ => fail script.bad("unknown debug command '${s.name}'"),
+    }
+}
+
+priv fn stack_command(s: script.Statement) -> StackCommand fails { script.Error } {
+    let a = s.operands
+    if a.is_empty() { return .Show }
+    match a[0] {
+        "on" if a.len() == 1 => .Start { bounds: .None },
+        "on" => {
+            s.expect(3)?
+            .Start { bounds: .Some((Place.parse(a[1])?, Place.parse(a[2])?)) }
+        },
+        "off" => {
+            s.expect(1)?
+            .Finish
+        },
+        "check" => {
+            s.expect(2)?
+            .Check { limit: script.number(a[1])? }
+        },
+        _ => fail script.bad("expected stack, stack on, stack off or stack check,MAX"),
+    }
+}
+
+priv fn expected_value(text: str) -> Place fails { script.Error } {
+    if !text.starts_with("-") { return Place.parse(text)? }
+    let value = script.fit(rv.Range { low: -0x8000_0000, high: 0 }, script.evaluate(text)?)?
+    Place { base: .Address(value.to_u32()) }
+}
+
+priv fn expectation(s: script.Statement) -> Expectation fails { script.Error } {
+    let a = s.operands
+    s.expect_between(2, 3)?
+    let width: Option<rv.Width> = match a[0] { "word" => .Some(.Word), "half" => .Some(.Half), "byte" => .Some(.Byte), _ => .None }
+    if width is .Some(width) {
+        s.expect(3)?
+        return .Memory { width, at: Place.parse(a[1])?, value: expected_value(a[2])? }
+    }
+    if a[0] == "pins" {
+        s.expect(3)?
+        return .Pins(bench.Pins.parse(a[1], a[2])?)
+    }
+    s.expect(2)?
+    match a[0] {
+        "stop" => .Stop(Stop.named(a[1]) ?? fail script.bad("unknown stop '${a[1]}'")),
+        "uart" => .Serial(script.unquote(a[1])?),
+        _ => .Subject { subject: Subject.parse(a[0])?, value: expected_value(a[1])? },
+    }
+}

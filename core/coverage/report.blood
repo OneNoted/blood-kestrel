@@ -1,0 +1,160 @@
+namespace coverage
+
+priv const MAX_INSTRUCTIONS: u64 = 262_144
+
+pub enum Error {
+    Incomplete
+    TooLarge
+    NothingToMeasure
+    SplitInstruction { pc: u32 }
+    Unreadable { pc: u32 }
+}
+
+impl std.Show for Error {
+    fn show(e: Error, mut out: str) {
+        match e {
+            .Incomplete => out.push("the profile is incomplete above $MAX_SITES distinct addresses"),
+            .TooLarge => out.push("the program maps more than $MAX_INSTRUCTIONS instructions to source lines"),
+            .NothingToMeasure => out.push("no source lines to measure, link with --debug-lines"),
+            .SplitInstruction { pc } => out.push("a source range splits the instruction at ${rv.hex(pc)}"),
+            .Unreadable { pc } => out.push("no executable memory at ${rv.hex(pc)}"),
+        }
+    }
+}
+
+pub struct Line {
+    pub number: u32
+    pub peak: u64 = 0
+    pub retired: u64 = 0
+    pub branches: Vec<Site> = []
+}
+
+pub struct File {
+    pub path: str
+    pub lines: Vec<Line> = []
+    priv slots: Map<u32, u64> = Map.new()
+}
+
+@derive(Copy)
+pub struct Totals {
+    pub lines: u64 = 0
+    pub hit_lines: u64 = 0
+    pub edges: u64 = 0
+    pub hit_edges: u64 = 0
+    pub retired: u64 = 0
+}
+
+pub struct Report { pub files: Vec<File> }
+
+priv fn File.add(mut file: File, number: u32, site: Site) {
+    let i = file.slots.lookup(number) ?? file.lines.len()
+    if i == file.lines.len() {
+        file.slots.insert(number, i)
+        file.lines.push(Line { number })
+    }
+    file.lines[i].retired += site.count
+    file.lines[i].peak = std.num.max(file.lines[i].peak, site.count)
+    if site.is_branch { file.lines[i].branches.push(site) }
+}
+
+pub fn measure(memory: sim.Memory, map: dwarf.SourceMap, profile: Profile) -> Report fails { Error } {
+    if profile.untracked != 0 { fail .Incomplete }
+    let files: Vec<File> = []
+    let by_path = Map.new<str, u64>()
+    let instructions: u64 = 0
+    for row in map.rows {
+        if row.at.line == 0 { continue }
+        let pc = row.start
+        while pc < row.end {
+            instructions += 1
+            if instructions > MAX_INSTRUCTIONS { fail .TooLarge }
+            let fetched = memory.fetch(pc) catch { _ => fail Error.Unreadable { pc } }
+            let instruction = fetched.instruction ?? fail Error.Unreadable { pc }
+            if pc + fetched.size > row.end { fail .SplitInstruction { pc } }
+            if !(instruction is .Breakpoint | .EnvironmentCall) {
+                let path = map.paths[row.at.file]
+                let i = by_path.lookup(path) ?? files.len()
+                if i == files.len() {
+                    by_path.insert(path.clone(), i)
+                    files.push(File { path: path.clone() })
+                }
+                files[i].add(row.at.line, profile.site(pc) ?? Site { pc, is_branch: instruction.is_branch() })
+            }
+            pc += fetched.size
+        }
+    }
+    if files.is_empty() { fail .NothingToMeasure }
+    for file in mut files { file.lines.sort_by_key { line => line.number } }
+    Report { files }
+}
+
+pub fn File.totals(file: File) -> Totals {
+    let t = Totals { lines: file.lines.len() }
+    for line in file.lines {
+        t.retired += line.retired
+        if line.peak > 0 { t.hit_lines += 1 }
+        for b in line.branches {
+            t.edges += 2
+            if b.taken > 0 { t.hit_edges += 1 }
+            if b.taken < b.count { t.hit_edges += 1 }
+        }
+    }
+    t
+}
+
+impl std.Show for Totals {
+    fn show(t: Totals, mut out: str) {
+        out.push("lines=${t.hit_lines}/${t.lines} edges=${t.hit_edges}/${t.edges} retired=${t.retired}")
+    }
+}
+
+pub fn Report.totals(r: Report) -> Totals {
+    let sum = Totals {}
+    for file in r.files {
+        let t = file.totals()
+        sum = Totals {
+            lines: sum.lines + t.lines, hit_lines: sum.hit_lines + t.hit_lines, edges: sum.edges + t.edges
+            hit_edges: sum.hit_edges + t.hit_edges, retired: sum.retired + t.retired
+        }
+    }
+    sum
+}
+
+pub fn Report.describe(r: Report, with_misses: bool) -> str {
+    let out = std.text.Builder.new()
+    out.push_line("total ${r.totals()}")
+    for file in r.files {
+        out.push_line("${file.path} ${file.totals()}")
+        if with_misses { file.push_misses(mut out) }
+    }
+    out.finish()
+}
+
+priv fn File.push_misses(file: File, mut out: std.text.Builder) {
+    for line in file.lines {
+        if line.peak == 0 { out.push_line("  line ${line.number} not reached") }
+        for b in line.branches {
+            let missed = if b.count == 0 { "both edges" } else if b.taken == 0 { "taken" }
+                         else if b.taken == b.count { "fallthrough" } else { continue }
+            out.push_line("  line ${line.number} ${rv.hex(b.pc)} $missed missed")
+        }
+    }
+}
+
+pub fn Report.lcov(r: Report) -> str {
+    let out = std.text.Builder.new()
+    for file in r.files {
+        let t = file.totals()
+        out.push_line("TN:\nSF:${file.path}")
+        for line in file.lines {
+            for b in line.branches {
+                let (straight, taken) = if b.count == 0 { ("-", "-") } else { ("${b.count - b.taken}", "${b.taken}") }
+                out.push_line("BRDA:${line.number},${b.pc},0,$straight\nBRDA:${line.number},${b.pc},1,$taken")
+            }
+        }
+        out.push_line("BRF:${t.edges}\nBRH:${t.hit_edges}")
+        for line in file.lines { out.push_line("DA:${line.number},${line.peak}") }
+        out.push_line("LF:${t.lines}\nLH:${t.hit_lines}\nend_of_record")
+    }
+    out.finish()
+}

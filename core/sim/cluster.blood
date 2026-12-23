@@ -1,0 +1,110 @@
+namespace sim
+
+pub type HartCount = u64 where self >= 1 && self <= 8
+pub type Quantum = u32 where self >= 1 && self <= 10_000
+
+@derive(Copy)
+pub struct Schedule {
+    pub quantum: Quantum
+    pub seed: u32 = 0
+}
+
+@derive(Copy)
+pub struct Member {
+    pub hart: Hart
+    pub is_halted: bool = false
+    pub claims: u64 = 0
+    pub failed_claims: u64 = 0
+    pub invalidations: u64 = 0
+}
+
+pub struct Cluster {
+    pub bus: Bus
+    pub members: Vec<Member>
+    pub ticks: u64 = 0
+}
+
+pub struct HartFault {
+    pub hart: u64
+    pub tick: u64
+    pub pc: u32
+    pub fault: Fault
+}
+
+impl std.Show for HartFault {
+    fn show(f: HartFault, mut out: str) { out.push("hart ${f.hart} tick ${f.tick} pc=${rv.hex(f.pc)}: ${f.fault}") }
+}
+
+pub fn Cluster.boot(file: elf.File, count: HartCount) -> Cluster fails { elf.Error } {
+    let m = Machine.boot(file)?
+    let members = [Member { hart: Hart { id: id.to_u32(), ..m.hart } } for id in 0..count]
+    Cluster { bus: move m.bus, members }
+}
+
+pub fn Cluster.is_running(c: Cluster) -> bool { c.members.any { m => !m.is_halted } }
+
+pub fn Cluster.tick(mut c: Cluster, id: u64) fails { HartFault } {
+    if c.members[id].is_halted { return }
+    let tick = c.members[id].hart.tick(mut c.bus) catch {
+        Fault { cause: .Breakpoint, .. } => {
+            c.members[id].is_halted = true
+            c.members[id].hart.reservation = .None
+            return
+        },
+        fault => fail HartFault { hart: id, tick: c.ticks, pc: c.members[id].hart.pc, fault },
+    }
+    c.ticks += 1
+    let .Retired(done) = tick else { return }
+    if done.instruction is .StoreConditional { .. } {
+        if done.access is .Some(_) { c.members[id].claims += 1 } else { c.members[id].failed_claims += 1 }
+    }
+    if done.access is .Some(access) && access.is_write() { c.invalidate(id, access) }
+}
+
+priv fn Cluster.invalidate(mut c: Cluster, writer: u64, access: Access) {
+    for i in 0..c.members.len() {
+        if i == writer { continue }
+        if c.members[i].hart.reservation is .Some(address) && access.overlaps(address, 4) {
+            c.members[i].hart.reservation = .None
+            c.members[i].invalidations += 1
+        }
+    }
+}
+
+priv fn choose(mut state: u32, choices: u32) -> u32 {
+    state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)
+    state.mul_hi(choices)
+}
+
+pub fn Cluster.run(mut c: Cluster, ticks: u64, schedule: Schedule) -> bool fails { HartFault } {
+    let order = [i for i in 0..c.members.len()]
+    let state = schedule.seed
+    let end = c.ticks + ticks
+    while c.is_running() {
+        if schedule.seed != 0 {
+            for i in 1..order.len() { order.swap(i, choose(mut state, i.to_u32() + 1).to_u64()) }
+        }
+        for id in order {
+            if c.members[id].is_halted { continue }
+            let turn: u32 = if schedule.seed == 0 { schedule.quantum } else { 1 + choose(mut state, schedule.quantum) }
+            for _ in 0..turn {
+                if c.members[id].is_halted { break }
+                if c.ticks >= end { return false }
+                c.tick(id)?
+            }
+        }
+    }
+    true
+}
+
+pub fn Cluster.report(c: Cluster, schedule: Schedule) -> str {
+    let stop = if c.is_running() { "tick limit" } else { "breakpoint" }
+    let quantum: u32 = schedule.quantum
+    let out = "$stop ticks=${c.ticks} quantum=$quantum seed=${schedule.seed}"
+    for m in c.members {
+        let state = if m.is_halted { "halted" } else if m.hart.is_waiting { "waiting" } else { "running" }
+        out.push("\nhart=${m.hart.id} $state pc=${rv.hex(m.hart.pc)} retired=${m.hart.retired} a0=${rv.hex(m.hart.registers[10])}")
+        out.push(" sc_success=${m.claims} sc_failure=${m.failed_claims} invalidations=${m.invalidations}")
+    }
+    out
+}

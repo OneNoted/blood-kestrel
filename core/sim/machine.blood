@@ -1,0 +1,83 @@
+namespace sim
+
+priv const ERASED: u8 = 0xff
+priv const UNSET: u8 = 0xa5
+
+pub struct Machine {
+    pub hart: Hart
+    pub bus: Bus
+}
+
+@derive(Copy, Eq)
+pub enum Isa { Rv32im, Rv32imc }
+
+pub fn Machine.boot(file: elf.File) -> Machine fails { elf.Error } {
+    Machine { bus: Bus { memory: Memory.load(file)? }, hart: Hart { pc: file.entry } }
+}
+
+pub fn Machine.reset(file: elf.File, b: board.Board) -> Machine fails { image.Error } {
+    let memory = Memory.load(file) catch { e => fail image.Error.File(e) }
+    let segments = file.segments() catch { e => fail image.Error.File(e) }
+    for s in segments {
+        if s.memory_size == 0 { continue }
+        if s.flags & elf.SEGMENT_WRITE == 0 {
+            if s.physical != s.address || s.file_size != s.memory_size {
+                fail .Invalid { why: "the read-only segment at ${rv.hex(s.address)} must run in place" }
+            }
+        } else {
+            let is_static = b.ram.holds(s.address, s.memory_size + b.stack.to_u64())
+            if s.flags & elf.SEGMENT_EXECUTE != 0 || !is_static {
+                fail .Invalid { why: "the segment at ${rv.hex(s.address)} is executable or exceeds static RAM" }
+            }
+        }
+        if s.file_size > 0 && !b.flash.holds(s.physical, s.file_size) {
+            fail .Invalid { why: "the segment loaded from ${rv.hex(s.physical)} is outside flash" }
+        }
+    }
+    let flash = image.Image.from_elf(file)?.flatten(b.flash.base, 0)?
+    Machine.power_on(b, move flash, file.entry, memory.is_compact)
+}
+
+pub fn Machine.boot_image(firmware: image.Image, b: board.Board, isa: Isa) -> Machine fails { image.Error } {
+    let entry = firmware.entry ?? fail image.Error.Invalid { why: "the image has no entry address" }
+    for r in firmware.ranges {
+        if !b.flash.holds(r.address, r.data.len()) { fail .Invalid { why: "bytes outside flash at ${rv.hex(r.address)}" } }
+    }
+    let flash = firmware.flatten(b.flash.base, ERASED)?
+    let machine = Machine.power_on(b, move flash, entry, isa == .Rv32imc)
+    let first = machine.bus.memory.fetch(entry) catch { _ => fail image.Error.Invalid { why: "the entry is misaligned" } }
+    if !(firmware.ranges.any { r => entry >= r.address && entry.to_u64() + first.size.to_u64() <= r.end() }) {
+        fail .Invalid { why: "the entry is not a whole instruction in the programmed bytes" }
+    }
+    machine
+}
+
+priv fn Machine.power_on(b: board.Board, move flash: Vec<u8>, entry: u32, is_compact: bool) -> Machine {
+    flash.resize_u8(b.flash.size.to_u64(), ERASED)
+    let ram = Vec.filled(b.ram.size.to_u64(), UNSET)
+    let memory = Memory {
+        is_compact
+        regions: [
+            Region { address: b.flash.base, flags: elf.SEGMENT_READ | elf.SEGMENT_EXECUTE, data: flash },
+            Region { address: b.ram.base, flags: elf.SEGMENT_READ | elf.SEGMENT_WRITE, data: ram },
+        ]
+    }
+    Machine { bus: Bus { memory }, hart: Hart { pc: entry } }
+}
+
+pub fn Machine.tick(mut m: Machine) -> Tick fails { Fault } { m.hart.tick(mut m.bus)? }
+
+pub fn Machine.run(mut m: Machine, ticks: u64) -> Stop {
+    for _ in 0..ticks {
+        let _ = m.tick() catch {
+            Fault { cause: .Breakpoint, .. } => return .Breakpoint,
+            Fault { cause, value, why } => return .Fault(Fault { cause, value, why: why.clone() }),
+        }
+    }
+    .Limit
+}
+
+pub fn Machine.report(m: Machine, stop: Stop) -> str {
+    let why = match stop { .Breakpoint => "breakpoint", .Limit => "tick limit", .Fault(f) => "$f" }
+    "$why pc=${rv.hex(m.hart.pc)} retired=${m.hart.retired} a0=${rv.hex(m.hart.registers[10])}"
+}

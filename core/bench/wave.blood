@@ -1,0 +1,78 @@
+namespace bench
+
+priv const MAX_WAVE: u64 = 16_777_216
+priv const SIGNALS: [(str, u32); 10] = [
+    ("pins", 32), ("external", 32), ("direction", 32), ("pending", 32), ("pwm", 1),
+    ("mip", 32), ("waiting", 1), ("pc", 32), ("uart_tx", 8), ("uart_count", 32),
+]
+
+pub struct Wave {
+    period: u32
+    text: std.text.Builder = std.text.Builder.new()
+    levels: Option<[u32; 10]> = .None
+    stamp: u32 = 0
+}
+
+pub fn Wave.new(period: u32) -> Wave { Wave { period } }
+
+priv fn signal_id(index: u64) -> u8 { 'A' + index.to_u8() }
+
+priv fn levels(m: sim.Machine) -> [u32; 10] {
+    let sent = m.bus.uart.sent
+    [
+        m.bus.pins(), m.bus.gpio.external, m.bus.gpio.direction, m.bus.gpio.pending, if m.bus.pwm.is_high() { 1 } else { 0 },
+        m.hart.pending(m.bus), if m.hart.is_waiting { 1 } else { 0 }, m.hart.pc,
+        if sent.is_empty() { 0 } else { sent[sent.len() - 1].to_u32() }, sent.len().to_u32(),
+    ]
+}
+
+priv fn Wave.push_header(mut w: Wave) {
+    w.text.push_str("$$timescale 1 ns $$end\n$$scope module kestrel $$end\n")
+    for i in 0..SIGNALS.len() {
+        w.text.push_str("$$var wire ${SIGNALS[i].1} ")
+        w.text.push_byte(signal_id(i))
+        w.text.push_line(" ${SIGNALS[i].0} $$end")
+    }
+    w.text.push_str("$$upscope $$end\n$$enddefinitions $$end\n")
+}
+
+priv fn Wave.push_level(mut w: Wave, index: u64, level: u32) {
+    let width = SIGNALS[index].1
+    if width > 1 { w.text.push_byte('b') }
+    for i in 0..width { w.text.push_byte('0' + ((level >> (width - 1 - i)) & 1).to_u8()) }
+    if width > 1 { w.text.push_byte(' ') }
+    w.text.push_byte(signal_id(index))
+    w.text.push_byte('\n')
+}
+
+priv fn Wave.push_time(mut w: Wave, tick: u32) {
+    w.text.push_line("#${tick.to_u64() * w.period.to_u64()}")
+    w.stamp = tick
+}
+
+pub fn Wave.sample(mut w: Wave, m: sim.Machine, tick: u32) fails { script.Error } {
+    let now = levels(m)
+    match w.levels {
+        .None => {
+            w.push_header()
+            w.push_time(tick)
+            w.text.push_line("$$dumpvars")
+            for i in 0..now.len() { w.push_level(i, now[i]) }
+            w.text.push_line("$$end")
+        },
+        .Some(before) => {
+            for i in 0..now.len() {
+                if now[i] == before[i] { continue }
+                if w.stamp != tick { w.push_time(tick) }
+                w.push_level(i, now[i])
+            }
+        },
+    }
+    w.levels = .Some(now)
+    if w.text.len() > MAX_WAVE { fail script.bad("the waveform exceeds 16 MiB") }
+}
+
+pub fn Wave.finish(move w: Wave, tick: u32) -> str {
+    if w.stamp < tick { w.push_time(tick) }
+    w.text.finish()
+}
