@@ -8,32 +8,26 @@ priv struct Request {
 pub struct Selection {
     pub units: Vec<Unit> = []
     pub extracted: Vec<str> = []
-    priv wanted: Vec<Request> = []
-    priv candidates: Vec<Unit> = []
+    priv wanted: std.VecDeque<Request> = std.VecDeque.new()
+    priv candidates: Vec<Option<Unit>> = []
     priv providers: Map<str, u64> = Map.new()
     priv defined: Set<str> = Set.new()
 }
 
-pub fn select(inputs: Vec<Input>, entry: Option<str>, keep: Vec<str>) -> Selection fails { Error } {
+pub fn select(move inputs: Vec<Input>, entry: Option<str>, keep: Vec<str>) -> Selection fails { Error } {
     let s = Selection {}
-    if entry is .Some(symbol) { s.wanted.push(Request { origin: "entry", symbol: symbol.clone() }) }
-    for symbol in keep { s.wanted.push(Request { origin: "keep", symbol: symbol.clone() }) }
-    for input in inputs {
-        try {
-            if ar.is_archive(input.bytes) || input.bytes.view_of().starts_with(ar.THIN_MAGIC) { s.catalog(input)? }
-            else { s.include(Unit.read(input.path, input.bytes.clone())?) }
-        } catch { error => fail Error.File { path: input.path.clone(), error } }
+    if entry is .Some(symbol) { s.wanted.push_back(Request { origin: "entry", symbol: symbol.clone() }) }
+    for symbol in keep { s.wanted.push_back(Request { origin: "keep", symbol: symbol.clone() }) }
+    for input in move inputs {
+        let path = input.path.clone()
+        s.add(move input) catch { error => fail Error.File { path, error } }
     }
-    let i: u64 = 0
-    while i < s.wanted.len() {
-        let request = s.wanted[i].clone()
-        i += 1
+    while s.wanted.pop_front() is .Some(request) {
         if s.defined.contains(request.symbol) { continue }
-        if s.providers.lookup(request.symbol) is .Some(member) {
-            let unit = s.candidates[member].clone()
-            s.extracted.push("${request.origin} needs ${request.symbol} from ${unit.path}")
-            s.include(unit)
-        }
+        let .Some(member) = s.providers.lookup(request.symbol) else { continue }
+        let .Some(unit) = std.mem.take(mut s.candidates[member]) else { continue }
+        s.extracted.push("${request.origin} needs ${request.symbol} from ${unit.path}")
+        s.include(move unit)
     }
     if s.units.is_empty() {
         fail .Unplaceable { why: "nothing to link: give an object, or an entry that an archive defines" }
@@ -41,10 +35,15 @@ pub fn select(inputs: Vec<Input>, entry: Option<str>, keep: Vec<str>) -> Selecti
     s
 }
 
+priv fn Selection.add(mut s: Selection, move input: Input) fails { elf.Error } {
+    if ar.is_archive(input.bytes) || input.bytes.view_of().starts_with(ar.THIN_MAGIC) { return s.catalog(input)? }
+    s.include(Unit.read(input.path, move input.bytes)?)
+}
+
 priv fn Selection.include(mut s: Selection, move unit: Unit) {
     for symbol in unit.file.symbols {
         if symbol.is_exported() { let _ = s.defined.insert(symbol.name.clone()) }
-        else if symbol.binding == .Global { s.wanted.push(Request { origin: unit.path.clone(), symbol: symbol.name.clone() }) }
+        else if symbol.binding == .Global { s.wanted.push_back(Request { origin: unit.path.clone(), symbol: symbol.name.clone() }) }
     }
     s.units.push(unit)
 }
@@ -57,6 +56,6 @@ priv fn Selection.catalog(mut s: Selection, input: Input) fails { elf.Error } {
                 s.providers.insert(symbol.name.clone(), s.candidates.len())
             }
         }
-        s.candidates.push(unit)
+        s.candidates.push(.Some(unit))
     }
 }

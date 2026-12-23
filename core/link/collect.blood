@@ -23,11 +23,8 @@ pub fn discard_unreachable(mut units: Vec<Unit>, entry: Option<str>, keep: Vec<s
             if units[i].file.sections[j].has(elf.RETAIN | elf.ALLOCATE) { reach.mark(Node { unit: i, section: j }) }
         }
     }
-    let next: u64 = 0
-    while next < reach.queue.len() {
-        let node = reach.queue[next]
-        next += 1
-        for target in reach.targets[node.unit][node.section].clone() {
+    while reach.queue.try_pop() is .Some(node) {
+        for target in std.mem.take(mut reach.targets[node.unit][node.section]) {
             let symbol = units[node.unit].file.symbols[target]
             if symbol.binding != .Local {
                 if exports.lookup(symbol.name) is .Some(home) { reach.mark(home) }

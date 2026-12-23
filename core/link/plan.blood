@@ -46,13 +46,13 @@ pub fn Target.entry(target: Target) -> Option<str> {
     match target { .Base { entry, .. } => entry.clone(), .Board(b) => .Some(b.entry.clone()) }
 }
 
-pub fn plan(inputs: Vec<Input>, move target: Target, options: Options) -> Plan fails { Error } {
+pub fn plan(move inputs: Vec<Input>, move target: Target, options: Options) -> Plan fails { Error } {
     let entry = target.entry()
     if target.base() % 4 != 0 { fail .Unplaceable { why: "the base address must be a multiple of 4" } }
     if options.collect && entry is .None && options.keep.is_empty() {
         fail .Unplaceable { why: "collecting sections needs an entry or a symbol to keep" }
     }
-    let selection = select(inputs, entry, options.keep)?
+    let selection = select(move inputs, entry, options.keep)?
     let plan = Plan {
         target, units: move selection.units, extracted: move selection.extracted, has_debug_lines: options.debug_lines
         blocks: [Block { group: .Text }, Block { group: .Rodata }, Block { group: .Data }, Block { group: .Bss }]

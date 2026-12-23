@@ -84,7 +84,7 @@ priv fn build(source: [u8]) -> (elf.File, str) fails { Problem } {
     let module = asm.assemble(written) catch { e => fail located(e) }
     let inputs: Vec<link.Input> = [link.Input { path: "main.s", bytes: module.object(.Some("main.s")) }]
     let target: link.Target = .Base { address: link.DEFAULT_BASE, entry: .Some(link.DEFAULT_ENTRY) }
-    let plan = link.plan(inputs, move target, link.Options { debug_lines: true }) catch { e => fail spoken("$e") }
+    let plan = link.plan(move inputs, move target, link.Options { debug_lines: true }) catch { e => fail spoken("$e") }
     let bytes = plan.executable() catch { e => fail refused(e) }
     let file = elf.File.read(bytes) catch { e => fail spoken("$e") }
     (file, module.extensions.architecture())

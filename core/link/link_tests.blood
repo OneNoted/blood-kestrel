@@ -1,11 +1,11 @@
 namespace link
 
-priv fn map(inputs: Vec<Input>, address: u32) -> str fails { Error } {
-    plan(inputs, .Base { address, entry: .None }, Options {})?.map()?
+priv fn map(move inputs: Vec<Input>, address: u32) -> str fails { Error } {
+    plan(move inputs, .Base { address, entry: .None }, Options {})?.map()?
 }
 
-priv fn refusal(inputs: Vec<Input>, target: Target, options: Options) -> str {
-    let p = plan(inputs, target.clone(), options) catch { e => return "$e" }
+priv fn refusal(move inputs: Vec<Input>, target: Target, options: Options) -> str {
+    let p = plan(move inputs, target.clone(), options) catch { e => return "$e" }
     let _ = p.executable() catch { e => return "$e" }
     ""
 }

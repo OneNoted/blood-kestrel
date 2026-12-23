@@ -20,7 +20,7 @@ pub fn link_files(
     }
     let options = link.Options { collect: layout.gc_sections, debug_lines: layout.debug_lines, keep: layout.keep.clone() }
     let inputs = read_inputs(paths)?
-    let plan = link.plan(inputs, move target, options) catch { e => fail refused("$e") }
+    let plan = link.plan(move inputs, move target, options) catch { e => fail refused("$e") }
     let bytes = (if layout.flat { plan.image()? } else { plan.executable()? }) catch { e => fail refused("$e") }
     if output is .Some(path) { write(path, bytes)? }
     if map { say(plan.map() catch { e => fail refused("$e") })? }

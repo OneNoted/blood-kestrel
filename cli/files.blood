@@ -95,7 +95,7 @@ pub fn read_program(paths: Vec<str>, on: Option<board.Board>) -> Program needs {
         .None => .Base { address: link.DEFAULT_BASE, entry: .Some(link.DEFAULT_ENTRY) },
     }
     let inputs = read_inputs(paths)?
-    let plan = link.plan(inputs, move target, link.Options { debug_lines: true }) catch { e => fail refused("$e") }
+    let plan = link.plan(move inputs, move target, link.Options { debug_lines: true }) catch { e => fail refused("$e") }
     let bytes = plan.executable() catch { e => fail refused("$e") }
     .Executable(elf.File.read(bytes) catch { e => fail refused("$e") })
 }

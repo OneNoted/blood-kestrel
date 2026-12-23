@@ -22,12 +22,12 @@ pub fn library(name: str, objects: Vec<link.Input>) -> link.Input fails { elf.Er
 
 pub fn at(address: u32, entry: str) -> link.Target { .Base { address, entry: .Some(entry.clone()) } }
 
-pub fn executable(inputs: Vec<link.Input>, base: u32, entry: str, options: link.Options) -> Vec<u8> fails { link.Error } {
-    link.plan(inputs, at(base, entry), options)?.executable()?
+pub fn executable(move inputs: Vec<link.Input>, base: u32, entry: str, options: link.Options) -> Vec<u8> fails { link.Error } {
+    link.plan(move inputs, at(base, entry), options)?.executable()?
 }
 
-pub fn flat(inputs: Vec<link.Input>, base: u32) -> Vec<u8> fails { link.Error } {
-    link.plan(inputs, .Base { address: base, entry: .None }, link.Options {})?.image()?
+pub fn flat(move inputs: Vec<link.Input>, base: u32) -> Vec<u8> fails { link.Error } {
+    link.plan(move inputs, .Base { address: base, entry: .None }, link.Options {})?.image()?
 }
 
 pub fn assemble(source: str) -> Vec<u8> fails { script.Error, link.Error } { flat([object("test.s", source)?], 0)? }
