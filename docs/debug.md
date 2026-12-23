@@ -1,6 +1,25 @@
-# Debug script reference
+# The debugger
 
-Use `kestrel debug firmware.elf session.dbg`, with `--serial FILE` for UART input and `--board FILE` for a cold start. Without a script the debugger reads commands from the terminal, and `help` lists them. Commands execute from the ELF entry in source order. Write one command per line with comma-separated arguments. A hash starts a comment outside a quoted string. Script errors print the failing line number and exit with status 2. A firmware stop leaves the machine available for the next command. Use an explicit expectation to fail the script on an unexpected stop.
+```sh
+kestrel debug examples/checksum.s
+```
+
+Type commands, or put them in a file and pass it after the program. `help` lists them, end of input leaves.
+
+```text
+break checksum
+break at 0x80000020 <checksum>
+continue
+breakpoint at 0x80000020 <checksum> retired=4 ticks=4
+finish
+finish at 0x80000010 retired=108 ticks=108
+regs a0
+a0=0xedebea4a
+```
+
+A script is also a test. `expect` compares a register, memory, the serial output or the reason of a stop, and the first difference ends the run with status 2 and the line of the script. The output is written once, when the script has passed. [check.dbg](../examples/hello/check.dbg) follows a call from C into assembly this way.
+
+`--serial FILE` gives bytes to the serial port and `--board FILE` starts cold from flash. Write one command per line, with commas between the arguments. A `#` starts a comment.
 
 An address can be decimal, hex, binary, an ELF symbol, `.` for the current PC or a register preceded by a percent sign. Add or subtract one unsigned byte offset, as in `buffer+12`, `%sp-16` or `.+4`. Exported symbols take precedence over locals. Repeated local names require numeric addresses. Breakpoints and watches evaluate the expression once, when installed.
 
@@ -56,7 +75,7 @@ profile 8
 
 Check a register with `expect a0,204`, `expect csr.mcause,11` or `expect sp,stack_top`. Compare memory with `expect word,item,204`, `expect half,item,204` or `expect byte,item,204`. Use `expect uart,"A\0\xff"` for the exact serial output since boot. Negative literals represent 32-bit two’s complement values. Scripts collect up to 4 MiB of log output. The CLI writes the log once on success.
 
-Stop names include `entry`, `breakpoint`, `target`, `step`, `next`, `finish`, `watch`, `limit`, `fault`, `overflow` and `ebreak`. The latter means firmware executed EBREAK. A configured exception handler can absorb faults and continue.
+Stop names include `entry`, `breakpoint`, `target`, `step`, `next`, `finish`, `watch`, `limit`, `fault`, `overflow` and `ebreak`. The last one means that the firmware executed EBREAK. A configured exception handler can absorb faults and continue.
 
 Profiling starts disabled. Toggle with `profile on` and `profile off`. The command `profile reset` clears counters and preserves the toggle. Use `profile` for ten hottest PCs or give a count from 1 through 100. Ties use lower PC first. The first 65,536 distinct retired addresses receive individual counts. Further sites contribute to totals and increment `untracked` on each retirement. Writes to machine counters do not affect debugger counts.
 
@@ -68,7 +87,16 @@ Start measurement after runtime code initializes sp. The board example uses `unt
 
 ## Source lines
 
-Use `source [ADDRESS]` for a file, line and column or `??` for unmapped code. The default address is the current PC. Use `break-line PATH,LINE` to set a regular breakpoint at the first statement for that line. A path suffix such as `main.c` works if unambiguous. Clear it by address. Use `step-line [TICKS]` to enter the next mapped file or line, skipping column changes. It defaults to 100,000 ticks and honors other stops. Verify a successful step with `expect stop,step-line`. Invalid or missing metadata disables these commands while leaving instruction debugging available. See the [walkthrough](releases/v0.16.0.md) for a working Clang build.
+Use `source [ADDRESS]` for a file, line and column or `??` for unmapped code. The default address is the current PC. Use `break-line PATH,LINE` to set a regular breakpoint at the first statement for that line. A path suffix such as `main.c` works if unambiguous. Clear it by address. Use `step-line [TICKS]` to enter the next mapped file or line, skipping column changes. It defaults to 100,000 ticks and honors other stops. Verify a successful step with `expect stop,step-line`. Invalid or missing metadata disables these commands while leaving instruction debugging available.
+
+After `mise run hello`, this stops in `main.c` and then in `start.s`:
+
+```sh
+kestrel lines build/hello.elf
+kestrel debug build/hello.elf examples/hello/mixed.dbg
+```
+
+Line tables of DWARF 2 to 5 are read. Local variables and inlined calls are not.
 
 ## Pin controls and branch coverage
 
@@ -79,7 +107,7 @@ Use the following read-only names with `regs` and `expect`.
 - GPIO supports `gpio.pins`, `gpio.direction`, `gpio.output`, `gpio.rising`, `gpio.falling`, `gpio.pending`, `gpio.enable` and `gpio.external`.
 - PWM supports `pwm.enable`, `pwm.phase`, the staged values `pwm.period`, `pwm.duty`, `pwm.mask` and active values `pwm.live_period`, `pwm.live_duty`, `pwm.live_mask`.
 
-Enable `profile on` to count retired instructions. Run `branches` for observed branch outcomes, `coverage` for per-file totals or `coverage misses` to list missing lines and edge directions. The [coverage guide](releases/v0.18.0.md) covers report limits and combined LCOV export.
+Enable `profile on` to count retired instructions. Run `branches` for observed branch outcomes, `coverage` for per-file totals or `coverage misses` to list missing lines and edge directions. [Bench plans](bench.md) write the same as LCOV.
 
 ## Atomics
 
